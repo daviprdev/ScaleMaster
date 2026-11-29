@@ -187,18 +187,16 @@ export default function ContasAdsPage() {
           </div>
           <div className="flex items-center gap-2">
             {agent && (
-              <button
-                onClick={() => {
-                  const iframe = document.createElement("iframe");
-                  iframe.style.display = "none";
-                  iframe.src = "scalemaster-adspower://start";
-                  document.body.appendChild(iframe);
-                  setTimeout(() => iframe.remove(), 2000);
+              <a
+                href="scalemaster-adspower://start"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.location.href = "scalemaster-adspower://start";
                 }}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors cursor-pointer"
               >
                 <Play size={14} /> Iniciar agente
-              </button>
+              </a>
             )}
             {agent && (
               <button
@@ -228,7 +226,7 @@ export default function ContasAdsPage() {
         {mostrarCmd && (
           <div className="mt-3 p-3 rounded-xl bg-surface-hover">
             <p className="text-xs text-ink-3 mb-1">Cole no terminal:</p>
-            <code className="text-xs text-ink select-all block">cd agente-adspower && node supervisor.mjs</code>
+            <code className="text-xs text-ink select-all block">cd agente-adspower; node supervisor.mjs</code>
           </div>
         )}
       </div>
