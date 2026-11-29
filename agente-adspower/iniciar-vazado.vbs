@@ -7,6 +7,6 @@ Set objShell = CreateObject("WScript.Shell")
 agentDir = Replace(WScript.ScriptFullName, WScript.ScriptName, "")
 
 objShell.CurrentDirectory = agentDir
-objShell.Run "cmd /c node supervisor.mjs", 0, False
+objShell.Run "cmd /k node supervisor.mjs", 1, False
 
 Set objShell = Nothing
