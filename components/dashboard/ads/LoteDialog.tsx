@@ -85,7 +85,7 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
 
           {/* Portal link */}
           <div>
-            <label className="block text-xs font-medium text-ink-2 mb-1.5">Portal link</label>
+            <label className="block text-xs font-medium text-ink-2 mb-1.5">Link Portal OTP</label>
             <input
               type="url"
               value={portalLink}
@@ -97,7 +97,7 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
 
           {/* Link SaaS */}
           <div>
-            <label className="block text-xs font-medium text-ink-2 mb-1.5">Link SaaS</label>
+            <label className="block text-xs font-medium text-ink-2 mb-1.5">Link OAuth</label>
             <input
               type="url"
               value={linkSaas}
@@ -109,7 +109,7 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
 
           {/* Link Suite */}
           <div>
-            <label className="block text-xs font-medium text-ink-2 mb-1.5">Link Suite</label>
+            <label className="block text-xs font-medium text-ink-2 mb-1.5">Link Meta Suite</label>
             <input
               type="url"
               value={linkSuite}
