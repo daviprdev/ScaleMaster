@@ -12,8 +12,8 @@ import {
   XCircle,
   Link2,
   RefreshCw,
-  Clipboard,
-  Check,
+  Play,
+  Terminal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AdsResponse, AdsAgent, AdsLote, AdsPerfil, AdsContadores } from "@/lib/ads/types";
@@ -31,7 +31,6 @@ export default function ContasAdsPage() {
   const [loteOpen, setLoteOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
-  const [cmdCopiado, setCmdCopiado] = useState(false);
   const [mostrarCmd, setMostrarCmd] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -77,7 +76,7 @@ export default function ContasAdsPage() {
       if (!res.ok) throw new Error((json as Record<string, string>).error ?? "Erro");
       const token = (json as { token: string }).token;
       setCopiedToken(token);
-      await navigator.clipboard.writeText(token);
+      try { await navigator.clipboard.writeText(token); } catch {}
       fetchData();
     } catch {
       // silêncio
@@ -189,19 +188,25 @@ export default function ContasAdsPage() {
           <div className="flex items-center gap-2">
             {agent && (
               <button
-                onClick={async () => {
-                  const cmd = "cd agente-adspower && node supervisor.mjs";
-                  try {
-                    await navigator.clipboard.writeText(cmd);
-                    setCmdCopiado(true);
-                    setTimeout(() => setCmdCopiado(false), 4000);
-                  } catch {
-                    setMostrarCmd((v) => !v);
-                  }
+                onClick={() => {
+                  const iframe = document.createElement("iframe");
+                  iframe.style.display = "none";
+                  iframe.src = "scalemaster-adspower://start";
+                  document.body.appendChild(iframe);
+                  setTimeout(() => iframe.remove(), 2000);
                 }}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors"
               >
-                {cmdCopiado ? <><Check size={14} className="text-[var(--success)]" /> Copiado</> : <><Clipboard size={14} /> Iniciar agente</>}
+                <Play size={14} /> Iniciar agente
+              </button>
+            )}
+            {agent && (
+              <button
+                onClick={() => setMostrarCmd((v) => !v)}
+                className="p-2 rounded-xl border border-line text-ink-3 hover:bg-surface-hover transition-colors"
+                title="Ver comando do terminal"
+              >
+                <Terminal size={14} />
               </button>
             )}
             <button
@@ -215,9 +220,8 @@ export default function ContasAdsPage() {
         </div>
         {copiedToken && (
           <div className="mt-3 flex items-center gap-2 p-3 rounded-xl bg-[var(--success-soft)] text-[var(--success)]">
-            <Clipboard size={14} />
+            <CheckCircle2 size={14} />
             <code className="text-xs flex-1 truncate">{copiedToken}</code>
-            <Check size={14} />
             <span className="text-xs">Copiado</span>
           </div>
         )}
