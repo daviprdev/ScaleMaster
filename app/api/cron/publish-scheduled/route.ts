@@ -278,6 +278,21 @@ export async function GET(req: NextRequest) {
     console.warn("[publish-scheduled] Etapa dos vídeos pausados falhou (segue sem ela):", (e as Error).message);
   }
 
+  // Sem rajada de atrasados (supabase/campanha_sem_rajada.sql): par campanha+conta
+  // com 2+ posts vencidos tem a fila inteira empurrada para o mais antigo sair
+  // agora, mantendo o intervalo da campanha. Caso de 29/11: início 12 dias no
+  // passado fez cada conta receber um vídeo a cada ~4 min. Fail-open.
+  try {
+    const { data: realinhados, error: realinharErr } = await admin.rpc("realinhar_campanhas_atrasadas");
+    if (realinharErr) {
+      console.warn("[publish-scheduled] Realinhar atrasados falhou (segue sem):", realinharErr.message);
+    } else if (typeof realinhados === "number" && realinhados > 0) {
+      console.log(`[publish-scheduled] ⏩ ${realinhados} post(s) de campanha atrasada empurrado(s) para manter o intervalo.`);
+    }
+  } catch (e) {
+    console.warn("[publish-scheduled] Realinhar atrasados falhou (segue sem):", (e as Error).message);
+  }
+
   // Stories furam a fila: usuário espera publicação quase imediata ("Postar agora"),
   // diferente de campanhas em massa (Postar/Clone/Loop) que já são agendadas de
   // propósito ao longo de dias. Busca stories elegíveis primeiro; só preenche o

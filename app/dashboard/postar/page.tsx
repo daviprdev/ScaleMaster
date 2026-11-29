@@ -1816,6 +1816,11 @@ export default function PostarPage() {
       if (folderVideoCount === 0) { setSubmitError("A pasta selecionada está vazia."); return; }
     }
     if (!burstMode && !startDatetime) { setSubmitError("Defina a data e hora de início."); return; }
+    // O `min` do input não barra data digitada: início no passado solta todos os posts vencidos de uma vez.
+    if (!burstMode && new Date(startDatetime).getTime() < Date.now() - 60_000) {
+      setSubmitError("A data e hora de início já passou. Escolha um horário a partir de agora.");
+      return;
+    }
 
     setSubmitError(null);
     setSubmitting(true);

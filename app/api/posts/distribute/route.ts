@@ -314,6 +314,16 @@ export async function POST(req: NextRequest) {
   const startTime = burst_mode ? Date.now() : new Date(start_at).getTime();
   if (Number.isNaN(startTime))
     return NextResponse.json({ error: "Data e hora de início inválidas." }, { status: 400 });
+  // Início no passado nasce com todos os slots vencidos e o cron solta tudo de
+  // uma vez (29/11: início 12 dias atrás, um vídeo a cada ~4 min por conta).
+  // decisão: 10 min de folga para relógio do navegador e retry do mesmo envio.
+  if (!burst_mode && startTime < Date.now() - 10 * 60_000) {
+    const quando = new Date(startTime).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
+    return NextResponse.json(
+      { error: `O início (${quando}) já passou. Escolha uma data e hora a partir de agora.` },
+      { status: 400 }
+    );
+  }
   let postedCount: Map<string, Map<string, number>> = new Map();
   let recentByAccount: Map<string, string[]> = new Map();
   // Fila ideal: o rodízio ignora o histórico (repost permitido) — nada a ler.
