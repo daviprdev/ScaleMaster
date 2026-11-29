@@ -41,21 +41,6 @@ next-env.d.ts
 .env.production
 python_server/__pycache__/
 
-# Agente MuMu (agente-mumu/): código do PC, log e trava de instância única
-agente-mumu/config.json
-agente-mumu/agente.log*
-agente-mumu/agente.pid
-agente-mumu/telas/
-agente-mumu/alertas.json
-
-# Agente VPS (agente-vps/): código da VPS, log, trava, telas desconhecidas e avisos
-agente-vps/config.json
-agente-vps/agente.log*
-agente-vps/agente.pid
-agente-vps/telas/*
-!agente-vps/telas/.gitkeep
-agente-vps/alertas.json
-
 # Pacotes gerados (extensão Scale Master Story)
 /dist/
 

@@ -33,7 +33,7 @@ export default async function AddChooseAppPage({
     .order("created_at", { ascending: false });
 
   // Mesma ordem do modal do Magic Link: app global primeiro, depois Meus Apps.
-  // O ID do app do Instagram vai embaixo do nome: o agente da VPS acha o app escolhido por ele (lib/vps/estruturacao.ts).
+  // O ID do app do Instagram vai embaixo do nome.
   const global = process.env.NEXT_PUBLIC_META_CLIENT_ID;
   const options = [
     ...(global ? [{ key: "global", name: "App global", igAppId: global }] : []),
