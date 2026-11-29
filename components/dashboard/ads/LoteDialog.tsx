@@ -17,14 +17,12 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
   const [portalLink, setPortalLink] = useState("");
   const [linkSaas, setLinkSaas] = useState("");
   const [linkSuite, setLinkSuite] = useState("");
-  const [proxiesText, setProxiesText] = useState("");
+  const [proxy, setProxy] = useState("");
   const [legendaSticker, setLegendaSticker] = useState("");
   const [nomeDestaque, setNomeDestaque] = useState("");
   const [bio, setBio] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const proxies = proxiesText.split("\n").map((l) => l.trim()).filter(Boolean);
 
   const handleSubmit = async () => {
     setSubmitting(true);
@@ -36,7 +34,7 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
         body: JSON.stringify({
           agentId,
           quantidade,
-          proxies,
+          proxy: proxy.trim(),
           portalLink,
           linkSaas,
           linkSuite,
@@ -121,17 +119,15 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
             />
           </div>
 
-          {/* Proxies */}
+          {/* Proxy */}
           <div>
-            <label className="block text-xs font-medium text-ink-2 mb-1.5">
-              Proxies ({proxies.length}/{quantidade})
-            </label>
-            <textarea
-              rows={4}
-              value={proxiesText}
-              onChange={(e) => setProxiesText(e.target.value)}
-              placeholder="host:porta:usuario:senha (uma por linha)"
-              className="w-full px-3 py-2.5 rounded-xl border border-line bg-transparent text-sm text-ink placeholder:text-ink-3 focus:outline-none focus:ring-1 focus:ring-primary font-mono resize-none"
+            <label className="block text-xs font-medium text-ink-2 mb-1.5">Proxy</label>
+            <input
+              type="text"
+              value={proxy}
+              onChange={(e) => setProxy(e.target.value)}
+              placeholder="host:porta:usuario:senha"
+              className="w-full px-3 py-2.5 rounded-xl border border-line bg-transparent text-sm text-ink placeholder:text-ink-3 focus:outline-none focus:ring-1 focus:ring-primary font-mono"
             />
           </div>
 
@@ -192,7 +188,7 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
           </button>
           <button
             onClick={handleSubmit}
-            disabled={submitting || proxies.length !== quantidade}
+            disabled={submitting || !proxy.trim()}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-primary text-white text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
           >
             {submitting && <Loader2 size={14} className="animate-spin" />}

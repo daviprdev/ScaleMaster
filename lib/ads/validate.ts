@@ -1,17 +1,6 @@
-interface LoteInput {
-  quantidade: number;
-  proxies: string[];
-  portalLink: string;
-  linkSaas: string;
-  linkSuite: string;
-  legendaSticker?: string;
-  nomeDestaque?: string;
-  bio?: string;
-}
-
 export interface LoteValidated {
   quantidade: number;
-  proxies: ParsedProxy[];
+  proxy: ParsedProxy;
   portalLink: string;
   linkSaas: string;
   linkSuite: string;
@@ -42,33 +31,16 @@ export function validateLote(body: Record<string, unknown>): { error: string } |
     return { error: "Quantidade deve ser de 1 a 9." };
   }
 
-  const rawProxies = body.proxies;
-  if (!Array.isArray(rawProxies)) {
-    return { error: "Proxies deve ser uma lista." };
+  const rawProxy = typeof body.proxy === "string" ? body.proxy.trim() : "";
+  const parts = rawProxy.split(":");
+  if (parts.length !== 4) {
+    return { error: "Proxy inválida: use host:porta:usuário:senha." };
   }
-  if (rawProxies.length !== quantidade) {
-    return { error: `Informe exatamente ${quantidade} prox${quantidade === 1 ? "y" : "ies"} (recebeu ${rawProxies.length}).` };
+  const [host, port, user, pass] = parts;
+  if (!host || !port || !user || !pass) {
+    return { error: "Proxy: todos os campos são obrigatórios." };
   }
-
-  const proxies: ParsedProxy[] = [];
-  const ips = new Set<string>();
-  for (let i = 0; i < rawProxies.length; i++) {
-    const line = typeof rawProxies[i] === "string" ? (rawProxies[i] as string).trim() : "";
-    const parts = line.split(":");
-    if (parts.length !== 4) {
-      return { error: `Proxy ${i + 1} inválida: use host:porta:usuário:senha.` };
-    }
-    const [host, port, user, pass] = parts;
-    if (!host || !port || !user || !pass) {
-      return { error: `Proxy ${i + 1}: todos os campos são obrigatórios.` };
-    }
-    const ipKey = `${host}:${port}`;
-    if (ips.has(ipKey)) {
-      return { error: `Proxy ${i + 1}: IP de saída repetido (${host}:${port}).` };
-    }
-    ips.add(ipKey);
-    proxies.push({ host, port, user, pass });
-  }
+  const proxy: ParsedProxy = { host, port, user, pass };
 
   const portalLink = typeof body.portalLink === "string" ? body.portalLink.trim() : "";
   const linkSaas = typeof body.linkSaas === "string" ? body.linkSaas.trim() : "";
@@ -87,6 +59,6 @@ export function validateLote(body: Record<string, unknown>): { error: string } |
   const bio = typeof body.bio === "string" && body.bio.trim() ? body.bio.trim() : null;
 
   return {
-    value: { quantidade, proxies, portalLink, linkSaas, linkSuite, legendaSticker, nomeDestaque, bio },
+    value: { quantidade, proxy, portalLink, linkSaas, linkSuite, legendaSticker, nomeDestaque, bio },
   };
 }

@@ -67,14 +67,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: loteErr.message }, { status: 500 });
   }
 
-  const jobInserts = value.proxies.map((proxy, i) => ({
+  const jobInserts = Array.from({ length: value.quantidade }, (_, i) => ({
     user_id: user.id,
     agent_id: agent.id,
     kind: "ads-conta",
     label: `perfil-${i + 1}`,
     template_index: 0,
     input_enc: encrypt(JSON.stringify({
-      proxy,
+      proxy: value.proxy,
       portalLink: value.portalLink,
       linkSaas: value.linkSaas,
       linkSuite: value.linkSuite,
