@@ -1,0 +1,74 @@
+export type AdsPerfilStatus =
+  | "fila"
+  | "criando"
+  | "convite"
+  | "conectando"
+  | "conectada"
+  | "caida"
+  | "removida";
+
+export interface AdsPerfil {
+  id: string;
+  jobId: string;
+  loteId: string;
+  perfilId: string | null;
+  username: string | null;
+  status: AdsPerfilStatus;
+  motivo: string | null;
+  criadoEm: string;
+  steps: unknown[];
+  jobStatus: string;
+}
+
+export interface AdsLote {
+  id: string;
+  quantidade: number;
+  portalLink: string;
+  linkSaas: string;
+  linkSuite: string;
+  legendaSticker: string | null;
+  nomeDestaque: string | null;
+  bio: string | null;
+  status: string;
+  criadoEm: string;
+  perfis: AdsPerfil[];
+}
+
+export interface AdsAgent {
+  id: string;
+  online: boolean;
+  lastSeenAt: string | null;
+  agentVersion: string | null;
+  hostname: string | null;
+  slots: number | null;
+  media: AdsAgentMedia;
+  criadoEm: string;
+}
+
+export interface AdsAgentMedia {
+  story: string[];
+  perfil: string[];
+}
+
+export interface AdsResponse {
+  available: boolean;
+  agents: AdsAgent[];
+  lotes: AdsLote[];
+  contadores: AdsContadores;
+}
+
+export interface AdsContadores {
+  total: number;
+  criadas: number;
+  convites: number;
+  conectadas: number;
+  caidas: number;
+}
+
+export const MOTIVOS_ALERTA: string[] = [
+  "CAPTCHA",
+  "OTP_TIMEOUT",
+  "PROXY_FORA",
+  "PROFISSIONAL_FALHOU",
+  "SESSAO_NAO_EXPORTADA",
+];

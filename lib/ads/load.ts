@@ -1,0 +1,199 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { isMissingSchemaError } from "@/lib/queue-insights/load";
+import type {
+  AdsAgent,
+  AdsAgentMedia,
+  AdsContadores,
+  AdsLote,
+  AdsPerfil,
+  AdsPerfilStatus,
+  AdsResponse,
+} from "./types";
+
+const ONLINE_MS = 15_000;
+
+function isOnline(lastSeen: string | null, now = Date.now()): boolean {
+  if (!lastSeen) return false;
+  return now - new Date(lastSeen).getTime() < ONLINE_MS;
+}
+
+function parseMedia(raw: unknown): AdsAgentMedia {
+  if (!raw || !Array.isArray(raw)) return { story: [], perfil: [] };
+  const story: string[] = [];
+  const perfil: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || !item) continue;
+    const i = item as Record<string, unknown>;
+    const name = typeof i.name === "string" ? i.name : "";
+    if (i.pasta === "story") story.push(name);
+    else if (i.pasta === "perfil") perfil.push(name);
+  }
+  return { story, perfil };
+}
+
+interface AgentRow {
+  id: string;
+  hostname: string | null;
+  agent_version: string | null;
+  slots: number | null;
+  media: unknown;
+  last_seen_at: string | null;
+  created_at: string;
+}
+
+interface PerfilRow {
+  id: string;
+  job_id: string;
+  lote_id: string;
+  perfil_id: string | null;
+  username: string | null;
+  status: string;
+  motivo: string | null;
+  criado_em: string;
+}
+
+interface JobRow {
+  id: string;
+  steps: unknown;
+  status: string;
+}
+
+interface LoteRow {
+  id: string;
+  quantidade: number;
+  portal_link: string;
+  link_saas: string;
+  link_suite: string;
+  legenda_sticker: string | null;
+  nome_destaque: string | null;
+  bio: string | null;
+  status: string;
+  criado_em: string;
+}
+
+export async function loadAds(admin: SupabaseClient, userId: string): Promise<AdsResponse> {
+  const now = Date.now();
+
+  const { data: agentRows, error: agentErr } = await admin
+    .from("emulator_agents")
+    .select("id, hostname, agent_version, slots, media, last_seen_at, created_at")
+    .eq("user_id", userId)
+    .eq("kind", "ads");
+
+  if (agentErr) {
+    if (isMissingSchemaError(agentErr)) {
+      return { available: false, agents: [], lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0 } };
+    }
+    throw agentErr;
+  }
+
+  const agents: AdsAgent[] = ((agentRows ?? []) as AgentRow[]).map((r) => ({
+    id: r.id,
+    online: isOnline(r.last_seen_at, now),
+    lastSeenAt: r.last_seen_at,
+    agentVersion: r.agent_version,
+    hostname: r.hostname,
+    slots: r.slots,
+    media: parseMedia(r.media),
+    criadoEm: r.created_at,
+  }));
+
+  const { data: loteRows, error: loteErr } = await admin
+    .from("ads_lotes")
+    .select("id, quantidade, portal_link, link_saas, link_suite, legenda_sticker, nome_destaque, bio, status, criado_em")
+    .eq("user_id", userId)
+    .order("criado_em", { ascending: false })
+    .limit(20);
+
+  if (loteErr) {
+    if (isMissingSchemaError(loteErr)) {
+      return { available: true, agents, lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0 } };
+    }
+    throw loteErr;
+  }
+
+  const loteIds = ((loteRows ?? []) as LoteRow[]).map((l) => l.id);
+
+  let perfilRows: PerfilRow[] = [];
+  let jobMap = new Map<string, JobRow>();
+
+  if (loteIds.length > 0) {
+    const { data: pRows, error: pErr } = await admin
+      .from("ads_perfis")
+      .select("id, job_id, lote_id, perfil_id, username, status, motivo, criado_em")
+      .in("lote_id", loteIds)
+      .order("criado_em", { ascending: true });
+
+    if (pErr && !isMissingSchemaError(pErr)) throw pErr;
+    perfilRows = (pRows ?? []) as PerfilRow[];
+
+    const jobIds = perfilRows.map((p) => p.job_id);
+    if (jobIds.length > 0) {
+      const { data: jRows, error: jErr } = await admin
+        .from("emulator_jobs")
+        .select("id, steps, status")
+        .in("id", jobIds);
+      if (jErr && !isMissingSchemaError(jErr)) throw jErr;
+      for (const j of (jRows ?? []) as JobRow[]) {
+        jobMap.set(j.id, j);
+      }
+    }
+  }
+
+  const contadores: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0 };
+
+  const lotes: AdsLote[] = ((loteRows ?? []) as LoteRow[]).map((l) => {
+    const perfis: AdsPerfil[] = perfilRows
+      .filter((p) => p.lote_id === l.id)
+      .map((p) => {
+        const job = jobMap.get(p.job_id);
+        const perfil: AdsPerfil = {
+          id: p.id,
+          jobId: p.job_id,
+          loteId: p.lote_id,
+          perfilId: p.perfil_id,
+          username: p.username,
+          status: p.status as AdsPerfilStatus,
+          motivo: p.motivo,
+          criadoEm: p.criado_em,
+          steps: Array.isArray(job?.steps) ? (job.steps as unknown[]) : [],
+          jobStatus: job?.status ?? "queued",
+        };
+
+        contadores.total++;
+        switch (p.status) {
+          case "conectada":
+            contadores.conectadas++;
+            contadores.criadas++;
+            break;
+          case "convite":
+            contadores.convites++;
+            contadores.criadas++;
+            break;
+          case "caida":
+            contadores.caidas++;
+            break;
+          case "criando":
+            break;
+        }
+
+        return perfil;
+      });
+
+    return {
+      id: l.id,
+      quantidade: l.quantidade,
+      portalLink: l.portal_link,
+      linkSaas: l.link_saas,
+      linkSuite: l.link_suite,
+      legendaSticker: l.legenda_sticker,
+      nomeDestaque: l.nome_destaque,
+      bio: l.bio,
+      status: l.status,
+      criadoEm: l.criado_em,
+      perfis,
+    };
+  });
+
+  return { available: true, agents, lotes, contadores };
+}

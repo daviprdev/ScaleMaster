@@ -1,0 +1,125 @@
+"use client";
+
+import { cn } from "@/lib/utils";
+import { MOTIVOS_ALERTA, type AdsPerfil } from "@/lib/ads/types";
+import {
+  Loader2,
+  AlertTriangle,
+  Play,
+  Trash2,
+  User,
+} from "lucide-react";
+
+interface Props {
+  perfil: AdsPerfil;
+  onContinue: () => void;
+  onRemove: () => void;
+}
+
+function statusLabel(s: string): string {
+  switch (s) {
+    case "fila": return "Na fila";
+    case "criando": return "Criando";
+    case "convite": return "Convite pendente";
+    case "conectando": return "Conectando";
+    case "conectada": return "Conectada";
+    case "caida": return "Caída";
+    case "removida": return "Removida";
+    default: return s;
+  }
+}
+
+function statusColor(s: string): string {
+  switch (s) {
+    case "fila": return "text-ink-3";
+    case "criando": return "text-primary-2";
+    case "convite": return "text-[var(--warning)]";
+    case "conectando": return "text-primary";
+    case "conectada": return "text-[var(--success)]";
+    case "caida": return "text-[var(--danger)]";
+    case "removida": return "text-ink-3";
+    default: return "text-ink-3";
+  }
+}
+
+function StepBar({ steps }: { steps: unknown[] }) {
+  if (!steps.length) return null;
+  const done = steps.filter((s: unknown) => {
+    if (typeof s !== "object" || !s) return false;
+    return (s as Record<string, unknown>).status === "done";
+  }).length;
+  const pct = Math.round((done / steps.length) * 100);
+  return (
+    <div className="flex items-center gap-2 min-w-[80px]">
+      <div className="flex-1 h-1.5 rounded-full bg-surface-hover overflow-hidden">
+        <div
+          className="h-full rounded-full bg-gradient-primary transition-all"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <span className="text-[11px] text-ink-3 tabular-nums">{done}/{steps.length}</span>
+    </div>
+  );
+}
+
+export function AdsPerfilRow({ perfil, onContinue, onRemove }: Props) {
+  const isAlert = perfil.motivo && MOTIVOS_ALERTA.includes(perfil.motivo);
+
+  return (
+    <div className={cn(
+      "flex items-center gap-4 px-5 py-3 text-sm",
+      isAlert && "bg-[var(--danger-soft)]"
+    )}>
+      {/* Avatar/icon */}
+      <div className="w-8 h-8 rounded-full bg-surface-hover flex items-center justify-center flex-shrink-0">
+        <User size={14} className="text-ink-3" />
+      </div>
+
+      {/* Perfil ID */}
+      <div className="w-24 truncate text-ink-3 text-xs">
+        {perfil.perfilId ?? "—"}
+      </div>
+
+      {/* Username */}
+      <div className="w-32 truncate font-medium text-ink">
+        {perfil.username ? `@${perfil.username}` : "—"}
+      </div>
+
+      {/* Steps */}
+      <div className="flex-1 min-w-0">
+        <StepBar steps={perfil.steps} />
+      </div>
+
+      {/* Status */}
+      <div className={cn("w-28 text-xs font-medium", statusColor(perfil.status))}>
+        {perfil.status === "criando" && <Loader2 size={12} className="inline animate-spin mr-1" />}
+        {statusLabel(perfil.status)}
+      </div>
+
+      {/* Motivo */}
+      <div className={cn("w-40 text-xs truncate", isAlert ? "text-[var(--danger)] font-medium" : "text-ink-3")}>
+        {isAlert && <AlertTriangle size={12} className="inline mr-1" />}
+        {perfil.motivo ?? "—"}
+      </div>
+
+      {/* Actions */}
+      <div className="flex items-center gap-1 flex-shrink-0">
+        {perfil.status === "convite" && (
+          <button
+            onClick={onContinue}
+            className="px-2.5 py-1.5 rounded-lg bg-[var(--success-soft)] text-[var(--success)] text-xs font-medium hover:opacity-80 transition-opacity"
+          >
+            <Play size={12} className="inline mr-1" />
+            Continuar
+          </button>
+        )}
+        <button
+          onClick={onRemove}
+          className="p-1.5 rounded-lg text-ink-3 hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors"
+        >
+          <Trash2 size={14} />
+        </button>
+      </div>
+    </div>
+  );
+}

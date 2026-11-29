@@ -32,6 +32,7 @@ import {
   Bot,
   CheckCircle2,
   ListVideo,
+  Monitor,
 } from "lucide-react";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { cn } from "@/lib/utils";
@@ -81,6 +82,12 @@ const navGroups: NavGroup[] = [
     items: [
       { label: "Monitor",   href: "/dashboard/monitor",   icon: Activity },
       { label: "Analytics", href: "/dashboard/analytics", icon: TrendingUp },
+    ],
+  },
+  {
+    label: "AUTOMAÇÃO",
+    items: [
+      { label: "Contas AdsPower", href: "/dashboard/contas-ads",    icon: Monitor },
     ],
   },
   {
