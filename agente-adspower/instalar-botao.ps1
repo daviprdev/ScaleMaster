@@ -3,9 +3,7 @@
 
 $ErrorActionPreference = 'Stop'
 
-$agentDir = Split-Path -Parent $PSScriptRoot
-if (-not $agentDir) { $agentDir = $PSScriptRoot }
-
+$agentDir = $PSScriptRoot
 $vbsPath = Join-Path $agentDir 'iniciar-vazado.vbs'
 $regPath = 'HKCU:\Software\Classes\scalemaster-adspower'
 
