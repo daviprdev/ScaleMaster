@@ -236,11 +236,16 @@ export default function ContasAdsPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {agent && !agent.online && (
+            {agent && (
               <a
                 href="scalemaster-adspower://start"
-                onClick={() => iniciarAgente()}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-primary text-white text-sm font-medium hover:opacity-90 transition-opacity cursor-pointer"
+                onClick={() => { if (!agent.online) iniciarAgente(); }}
+                className={cn(
+                  "flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium transition-all cursor-pointer",
+                  agent.online
+                    ? "border border-line text-ink-2 hover:bg-surface-hover"
+                    : "bg-gradient-primary text-white hover:opacity-90"
+                )}
               >
                 {aguardandoAgente ? (
                   <>
@@ -254,7 +259,7 @@ export default function ContasAdsPage() {
                 )}
               </a>
             )}
-            {agent && !agent.online && (
+            {agent && (
               <button
                 onClick={() => setMostrarAlternativas((v) => !v)}
                 className="p-2 rounded-xl border border-line text-ink-3 hover:bg-surface-hover transition-colors"
@@ -280,7 +285,7 @@ export default function ContasAdsPage() {
           </div>
         )}
         {/* Alternativas de inicialização */}
-        {mostrarAlternativas && agent && !agent.online && (
+        {mostrarAlternativas && agent && (
           <div className="mt-3 p-4 rounded-xl bg-surface-hover space-y-3">
             <p className="text-xs text-ink-3 font-medium uppercase tracking-wide">Alternativas para iniciar</p>
             <div className="flex flex-wrap gap-2">
@@ -305,7 +310,7 @@ export default function ContasAdsPage() {
           </div>
         )}
         {/* Checklist de diagnóstico após timeout */}
-        {mostrarChecklist && agent && !agent.online && (
+        {mostrarChecklist && agent && (
           <div className="mt-3 p-4 rounded-xl border border-[var(--warning)] bg-[var(--warning-soft)] space-y-2">
             <div className="flex items-center gap-2 text-[var(--warning)]">
               <AlertCircle size={14} />
