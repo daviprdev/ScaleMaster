@@ -6,7 +6,7 @@
  * - Antes de abrir: se lista do AdsPower >= 22, esperar um fechar
  * - Polling de jobs do SaaS a cada 5s
  */
-import { readFileSync, existsSync, readdirSync } from "fs";
+import { readFileSync, existsSync, readdirSync, appendFileSync } from "fs";
 import { join, resolve } from "path";
 import { totalmem } from "os";
 import { randomInt } from "crypto";
@@ -16,18 +16,43 @@ import { contarPerfis } from "./lib/api.mjs";
 
 const CONFIG_FILE = join(resolve("."), "config.json");
 const SESSAO_DIR = join(resolve("."), "sessoes");
+const LOG_FILE = join(resolve("."), "agente.log");
+
+function logFile(msg) {
+  const ts = new Date().toISOString();
+  const line = `[${ts}] ${msg}\n`;
+  try { appendFileSync(LOG_FILE, line); } catch {}
+}
 
 function loadConfig() {
   if (!existsSync(CONFIG_FILE)) {
-    console.error(`[supervisor] Falta ${CONFIG_FILE} com { "token": "smag_...", "saasUrl": "https://scalemaster.tech" }`);
-    process.exit(1);
+    const msg = `Falta ${CONFIG_FILE} com { "token": "smag_...", "saasUrl": "https://scalemaster.tech" }`;
+    console.error(`[supervisor] ${msg}`);
+    logFile(`ERRO: ${msg}`);
+    logFile("Aguardando 30s para tentar de novo...");
+    return null;
   }
-  return JSON.parse(readFileSync(CONFIG_FILE, "utf-8"));
+  try {
+    return JSON.parse(readFileSync(CONFIG_FILE, "utf-8"));
+  } catch (err) {
+    console.error(`[supervisor] config.json inválido: ${err.message}`);
+    logFile(`ERRO: config.json inválido: ${err.message}`);
+    return null;
+  }
 }
 
-const config = loadConfig();
+let config = loadConfig();
+while (!config) {
+  await new Promise((r) => setTimeout(r, 30000));
+  config = loadConfig();
+}
+
 const TOKEN = config.token;
 const SAAS_URL = config.saasUrl || "https://scalemaster.tech";
+
+logFile(`Agente AdsPower v1.0.0`);
+logFile(`token: ${TOKEN ? TOKEN.slice(0, 8) + "..." : "VAZIO"}`);
+logFile(`SaaS: ${SAAS_URL}`);
 const MEDIA_STORY = config.mediaStory || join(process.env.USERPROFILE || "", "Documents", "ScaleMaster", "midias", "story");
 const MEDIA_PERFIL = config.mediaPerfil || join(process.env.USERPROFILE || "", "Documents", "ScaleMaster", "midias", "perfil");
 const MAX_SLOTS = 22;
@@ -237,14 +262,29 @@ async function main() {
   console.log(`[supervisor] Perfil: ${MEDIA_PERFIL}`);
   console.log(`[supervisor] Sessões: ${SESSAO_DIR}`);
 
+  let consecutiveErrors = 0;
+
   while (true) {
     try {
       await tick();
+      consecutiveErrors = 0;
     } catch (err) {
-      console.error(`[supervisor] tick falhou: ${err.message}`);
+      consecutiveErrors++;
+      const msg = `tick falhou (${consecutiveErrors}x): ${err.message}`;
+      console.error(`[supervisor] ${msg}`);
+      logFile(msg);
+      const backoff = Math.min(5000 * consecutiveErrors, 60000);
+      await new Promise((r) => setTimeout(r, backoff));
+      continue;
     }
     await new Promise((r) => setTimeout(r, 5000));
   }
 }
 
-main();
+main().catch((err) => {
+  const msg = `Erro fatal: ${err.message}`;
+  console.error(`[supervisor] ${msg}`);
+  logFile(msg);
+  logFile("Reiniciando em 10s...");
+  setTimeout(() => main(), 10000);
+});
