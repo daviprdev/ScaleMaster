@@ -50,3 +50,7 @@ python_server/__pycache__/
 .dev.vars*
 .env.production
 cf-secrets*.json
+
+# Agente AdsPower: config local com token e segredos
+agente-adspower/config.json
+agente-adspower/sessoes/
