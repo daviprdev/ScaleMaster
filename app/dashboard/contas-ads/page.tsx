@@ -32,6 +32,7 @@ export default function ContasAdsPage() {
   const [generating, setGenerating] = useState(false);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const [cmdCopiado, setCmdCopiado] = useState(false);
+  const [mostrarCmd, setMostrarCmd] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchData = useCallback(async () => {
@@ -193,10 +194,10 @@ export default function ContasAdsPage() {
                   try {
                     await navigator.clipboard.writeText(cmd);
                     setCmdCopiado(true);
+                    setTimeout(() => setCmdCopiado(false), 4000);
                   } catch {
-                    window.prompt("Cole no terminal:", cmd);
+                    setMostrarCmd((v) => !v);
                   }
-                  setTimeout(() => setCmdCopiado(false), 4000);
                 }}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors"
               >
@@ -218,6 +219,12 @@ export default function ContasAdsPage() {
             <code className="text-xs flex-1 truncate">{copiedToken}</code>
             <Check size={14} />
             <span className="text-xs">Copiado</span>
+          </div>
+        )}
+        {mostrarCmd && (
+          <div className="mt-3 p-3 rounded-xl bg-surface-hover">
+            <p className="text-xs text-ink-3 mb-1">Cole no terminal:</p>
+            <code className="text-xs text-ink select-all block">cd agente-adspower && node supervisor.mjs</code>
           </div>
         )}
       </div>
