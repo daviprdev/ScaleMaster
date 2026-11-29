@@ -1,54 +1,31 @@
 import { NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-export const runtime = "nodejs";
+export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-const clients = new Set<ReadableStreamDefaultController>();
-const buffer: string[] = [];
-const MAX_BUFFER = 200;
-
-function pushLogEntry(entry: Record<string, unknown>) {
-  const line = `data: ${JSON.stringify(entry)}\n\n`;
-  buffer.push(line);
-  if (buffer.length > MAX_BUFFER) buffer.shift();
-  for (const ctrl of clients) {
-    try {
-      ctrl.enqueue(new TextEncoder().encode(line));
-    } catch {
-      clients.delete(ctrl);
-    }
-  }
+interface LogEntry {
+  hora: string;
+  perfil: string;
+  username: string;
+  etapa: string;
+  status: string;
+  detalhe: string;
 }
 
-export async function GET(req: NextRequest) {
+const buffer: LogEntry[] = [];
+const MAX_BUFFER = 200;
+
+export async function GET() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) {
-    return new Response("Não autenticado", { status: 401 });
+    return Response.json({ error: "Não autenticado" }, { status: 401 });
   }
 
-  let ctrl: ReadableStreamDefaultController | null = null;
-  const stream = new ReadableStream({
-    start(controller) {
-      ctrl = controller;
-      clients.add(controller);
-      for (const line of buffer) {
-        try { controller.enqueue(new TextEncoder().encode(line)); } catch {}
-      }
-    },
-    cancel() {
-      if (ctrl) clients.delete(ctrl);
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    },
-  });
+  return Response.json(buffer);
 }
 
 export async function POST(req: NextRequest) {
@@ -64,7 +41,7 @@ export async function POST(req: NextRequest) {
     return new Response("Corpo inválido", { status: 400 });
   }
 
-  const entry = {
+  const entry: LogEntry = {
     hora: typeof body.hora === "string" ? body.hora : new Date().toISOString().slice(11, 23),
     perfil: typeof body.perfil === "string" ? body.perfil : "",
     username: typeof body.username === "string" ? body.username : "",
@@ -73,6 +50,8 @@ export async function POST(req: NextRequest) {
     detalhe: typeof body.detalhe === "string" ? body.detalhe : "",
   };
 
-  pushLogEntry(entry);
+  buffer.push(entry);
+  if (buffer.length > MAX_BUFFER) buffer.shift();
+
   return new Response("ok");
 }

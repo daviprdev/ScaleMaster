@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { Terminal, ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -17,32 +17,38 @@ export function AdsLogPanel() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [collapsed, setCollapsed] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const sourceRef = useRef<EventSource | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const fetchLog = useCallback(async () => {
+    try {
+      const res = await fetch("/api/ads/log");
+      if (!res.ok) return;
+      const data = (await res.json()) as LogEntry[];
+      setEntries(data);
+    } catch {
+      // silêncio
+    }
+  }, []);
 
   useEffect(() => {
-    let disposed = false;
+    fetchLog();
+    intervalRef.current = setInterval(fetchLog, 5000);
 
-    function connect() {
-      if (disposed) return;
-      const es = new EventSource("/api/ads/log");
-      sourceRef.current = es;
+    const onVis = () => {
+      if (document.hidden) {
+        if (intervalRef.current) clearInterval(intervalRef.current);
+      } else {
+        fetchLog();
+        intervalRef.current = setInterval(fetchLog, 5000);
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
 
-      es.onmessage = (ev) => {
-        try {
-          const entry = JSON.parse(ev.data) as LogEntry;
-          setEntries((prev) => [...prev.slice(-199), entry]);
-        } catch {}
-      };
-
-      es.onerror = () => {
-        es.close();
-        if (!disposed) setTimeout(connect, 5000);
-      };
-    }
-
-    connect();
-    return () => { disposed = true; sourceRef.current?.close(); };
-  }, []);
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [fetchLog]);
 
   useEffect(() => {
     if (containerRef.current && !collapsed) {

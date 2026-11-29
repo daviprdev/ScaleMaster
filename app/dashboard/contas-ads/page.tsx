@@ -190,13 +190,17 @@ export default function ContasAdsPage() {
               <button
                 onClick={async () => {
                   const cmd = "cd agente-adspower && node supervisor.mjs";
-                  await navigator.clipboard.writeText(cmd);
-                  setCmdCopiado(true);
+                  try {
+                    await navigator.clipboard.writeText(cmd);
+                    setCmdCopiado(true);
+                  } catch {
+                    window.prompt("Cole no terminal:", cmd);
+                  }
                   setTimeout(() => setCmdCopiado(false), 4000);
                 }}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors"
               >
-                {cmdCopiado ? <><Check size={14} className="text-[var(--success)]" /> Comando copiado</> : <><Clipboard size={14} /> Iniciar agente</>}
+                {cmdCopiado ? <><Check size={14} className="text-[var(--success)]" /> Copiado</> : <><Clipboard size={14} /> Iniciar agente</>}
               </button>
             )}
             <button
