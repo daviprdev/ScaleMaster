@@ -28,15 +28,17 @@ export async function GET(req: NextRequest) {
     return new Response("Não autenticado", { status: 401 });
   }
 
+  let ctrl: ReadableStreamDefaultController | null = null;
   const stream = new ReadableStream({
     start(controller) {
+      ctrl = controller;
       clients.add(controller);
       for (const line of buffer) {
         try { controller.enqueue(new TextEncoder().encode(line)); } catch {}
       }
     },
-    cancel(controller) {
-      clients.delete(controller);
+    cancel() {
+      if (ctrl) clients.delete(ctrl);
     },
   });
 

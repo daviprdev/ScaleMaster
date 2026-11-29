@@ -20,28 +20,28 @@ export function AdsLogPanel() {
   const sourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
-    const es = new EventSource("/api/ads/log");
-    sourceRef.current = es;
+    let disposed = false;
 
-    es.onmessage = (ev) => {
-      try {
-        const entry = JSON.parse(ev.data) as LogEntry;
-        setEntries((prev) => [...prev.slice(-199), entry]);
-      } catch {
-        // ignorar
-      }
-    };
+    function connect() {
+      if (disposed) return;
+      const es = new EventSource("/api/ads/log");
+      sourceRef.current = es;
 
-    es.onerror = () => {
-      es.close();
-      setTimeout(() => {
-        const retry = new EventSource("/api/ads/log");
-        sourceRef.current = retry;
-        retry.onmessage = es.onmessage;
-      }, 5000);
-    };
+      es.onmessage = (ev) => {
+        try {
+          const entry = JSON.parse(ev.data) as LogEntry;
+          setEntries((prev) => [...prev.slice(-199), entry]);
+        } catch {}
+      };
 
-    return () => { es.close(); };
+      es.onerror = () => {
+        es.close();
+        if (!disposed) setTimeout(connect, 5000);
+      };
+    }
+
+    connect();
+    return () => { disposed = true; sourceRef.current?.close(); };
   }, []);
 
   useEffect(() => {

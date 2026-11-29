@@ -186,12 +186,14 @@ export default function ContasAdsPage() {
           </div>
           <div className="flex items-center gap-2">
             {agent && (
-              <a
-                href="scalemaster-adspower:"
+              <button
+                onClick={() => {
+                  window.location.href = "scalemaster-adspower://start";
+                }}
                 className="px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors"
               >
                 Iniciar agente
-              </a>
+              </button>
             )}
             <button
               onClick={handleGenerate}

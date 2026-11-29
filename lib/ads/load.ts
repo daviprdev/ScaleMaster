@@ -78,7 +78,8 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
     .from("emulator_agents")
     .select("id, hostname, agent_version, slots, media, last_seen_at, created_at")
     .eq("user_id", userId)
-    .eq("kind", "ads");
+    .eq("kind", "ads")
+    .order("last_seen_at", { ascending: false, nullsFirst: false });
 
   if (agentErr) {
     if (isMissingSchemaError(agentErr)) {
