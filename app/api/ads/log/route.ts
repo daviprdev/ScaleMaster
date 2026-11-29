@@ -1,7 +1,6 @@
 import { NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 interface LogEntry {
