@@ -8,7 +8,7 @@ const clients = new Set<ReadableStreamDefaultController>();
 const buffer: string[] = [];
 const MAX_BUFFER = 200;
 
-export function pushLogEntry(entry: Record<string, unknown>) {
+function pushLogEntry(entry: Record<string, unknown>) {
   const line = `data: ${JSON.stringify(entry)}\n\n`;
   buffer.push(line);
   if (buffer.length > MAX_BUFFER) buffer.shift();
