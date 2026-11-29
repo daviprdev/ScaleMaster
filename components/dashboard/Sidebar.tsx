@@ -70,6 +70,12 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
+    label: "AUTOMAÇÃO",
+    items: [
+      { label: "Contas AdsPower", href: "/dashboard/contas-ads",    icon: Monitor },
+    ],
+  },
+  {
     label: "CONTEÚDO",
     items: [
       { label: "Inspirações",     href: "/dashboard/inspirations",    icon: Sparkles },
@@ -82,12 +88,6 @@ const navGroups: NavGroup[] = [
     items: [
       { label: "Monitor",   href: "/dashboard/monitor",   icon: Activity },
       { label: "Analytics", href: "/dashboard/analytics", icon: TrendingUp },
-    ],
-  },
-  {
-    label: "AUTOMAÇÃO",
-    items: [
-      { label: "Contas AdsPower", href: "/dashboard/contas-ads",    icon: Monitor },
     ],
   },
   {
