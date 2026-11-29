@@ -32,20 +32,32 @@ export async function POST(
   if (!perfil) return NextResponse.json({ error: "Perfil não encontrado." }, { status: 404 });
 
   const p = perfil as { id: string; job_id: string; status: string };
-  if (p.status !== "convite") {
-    return NextResponse.json({ error: "Só perfis em estado 'convite' podem continuar." }, { status: 400 });
+  if (p.status !== "convite" && p.status !== "aguardando_otp") {
+    return NextResponse.json({ error: "Só perfis em 'convite' ou 'aguardando_otp' podem continuar." }, { status: 400 });
   }
+
+  let body: Record<string, unknown> = {};
+  try { body = await _req.json(); } catch {}
+
+  const otp = typeof body.otp === "string" ? body.otp.trim() : "";
+
+  if (p.status === "aguardando_otp" && !otp) {
+    return NextResponse.json({ error: "OTP obrigatório para perfis aguardando código." }, { status: 400 });
+  }
+
+  const reply = otp ? `otp:${otp}` : "continuar";
+  const nextStatus = p.status === "aguardando_otp" ? "criando" : "conectando";
 
   const { error: jobErr } = await admin
     .from("emulator_jobs")
-    .update({ reply: "continuar", updated_at: new Date().toISOString() })
+    .update({ reply, updated_at: new Date().toISOString() })
     .eq("id", p.job_id);
 
   if (jobErr) return NextResponse.json({ error: jobErr.message }, { status: 500 });
 
   const { error: updateErr } = await admin
     .from("ads_perfis")
-    .update({ status: "conectando" })
+    .update({ status: nextStatus })
     .eq("id", id);
 
   if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });

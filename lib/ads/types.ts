@@ -1,6 +1,7 @@
 export type AdsPerfilStatus =
   | "fila"
   | "criando"
+  | "aguardando_otp"
   | "convite"
   | "conectando"
   | "conectada"

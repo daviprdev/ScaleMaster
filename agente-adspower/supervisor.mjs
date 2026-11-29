@@ -179,11 +179,8 @@ async function runJob(jobInfo) {
     console.log(`[${ts()}] [${jobId.slice(0, 8)}] ${etapa}: ${detalhe}`);
   };
 
-  let continueResolve = null;
   const waitContinue = (timeoutMs) => new Promise((resolve) => {
-    continueResolve = resolve;
-    setTimeout(() => resolve(false), timeoutMs);
-    // Poll para o botão Continuar
+    const timeout = setTimeout(() => { clearInterval(poll); resolve(false); }, timeoutMs);
     const poll = setInterval(async () => {
       try {
         const res = await fetch(`${SAAS_URL}/api/ads`, { headers: { Authorization: `Bearer ${TOKEN}` } });
@@ -192,6 +189,7 @@ async function runJob(jobInfo) {
           for (const p of lote.perfis ?? []) {
             if (p.jobId === jobId && p.status === "conectando") {
               clearInterval(poll);
+              clearTimeout(timeout);
               resolve(true);
               return;
             }
@@ -199,7 +197,39 @@ async function runJob(jobInfo) {
         }
       } catch {}
     }, 3000);
-    setTimeout(() => clearInterval(poll), timeoutMs);
+  });
+
+  const waitOtp = (timeoutMs) => new Promise((resolve) => {
+    log("otp", "Aguardando código OTP do dashboard...");
+    const timeout = setTimeout(() => { clearInterval(poll); resolve(null); }, timeoutMs);
+    const poll = setInterval(async () => {
+      try {
+        const res = await fetch(`${SAAS_URL}/api/ads`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+        const data = await res.json();
+        for (const lote of data.lotes ?? []) {
+          for (const p of lote.perfis ?? []) {
+            if (p.jobId === jobId && p.status === "criando" && p.jobStatus === "running") {
+              // Buscar o reply do job para extrair o OTP
+              const jobRes = await fetch(`${SAAS_URL}/api/ads/jobs/${p.jobId}/reply`, {
+                headers: { Authorization: `Bearer ${TOKEN}` },
+              });
+              if (jobRes.ok) {
+                const jobData = await jobRes.json();
+                const reply = jobData.reply || "";
+                if (reply.startsWith("otp:")) {
+                  clearInterval(poll);
+                  clearTimeout(timeout);
+                  const otp = reply.slice(4);
+                  log("otp", `Código recebido: ${otp}`);
+                  resolve(otp);
+                  return;
+                }
+              }
+            }
+          }
+        }
+      } catch {}
+    }, 3000);
   });
 
   try {
@@ -219,6 +249,7 @@ async function runJob(jobInfo) {
       log,
       onStatus: (status, motivo, adsId, username) => updateStatus(perfilId, status, motivo, adsId, username),
       waitContinue,
+      waitOtp,
     });
   } catch (err) {
     log("erro", err.message);

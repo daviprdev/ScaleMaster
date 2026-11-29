@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { MOTIVOS_ALERTA, type AdsPerfil } from "@/lib/ads/types";
 import {
@@ -8,11 +9,14 @@ import {
   Play,
   Trash2,
   User,
+  KeyRound,
+  Send,
 } from "lucide-react";
 
 interface Props {
   perfil: AdsPerfil;
   onContinue: () => void;
+  onSubmitOtp?: (otp: string) => Promise<void>;
   onRemove: () => void;
 }
 
@@ -21,6 +25,7 @@ function statusLabel(s: string): string {
     case "fila": return "Na fila";
     case "criando": return "Criando";
     case "convite": return "Convite pendente";
+    case "aguardando_otp": return "Aguardando OTP";
     case "conectando": return "Conectando";
     case "conectada": return "Conectada";
     case "caida": return "Caída";
@@ -34,6 +39,7 @@ function statusColor(s: string): string {
     case "fila": return "text-ink-3";
     case "criando": return "text-primary-2";
     case "convite": return "text-[var(--warning)]";
+    case "aguardando_otp": return "text-[var(--warning)]";
     case "conectando": return "text-primary";
     case "conectada": return "text-[var(--success)]";
     case "caida": return "text-[var(--danger)]";
@@ -62,7 +68,9 @@ function StepBar({ steps }: { steps: unknown[] }) {
   );
 }
 
-export function AdsPerfilRow({ perfil, onContinue, onRemove }: Props) {
+export function AdsPerfilRow({ perfil, onContinue, onSubmitOtp, onRemove }: Props) {
+  const [otpValue, setOtpValue] = useState("");
+  const [otpSending, setOtpSending] = useState(false);
   const isAlert = perfil.motivo && MOTIVOS_ALERTA.includes(perfil.motivo);
 
   return (
@@ -112,6 +120,40 @@ export function AdsPerfilRow({ perfil, onContinue, onRemove }: Props) {
             <Play size={12} className="inline mr-1" />
             Continuar
           </button>
+        )}
+        {perfil.status === "aguardando_otp" && onSubmitOtp && (
+          <form
+            className="flex items-center gap-1"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!otpValue.trim() || otpSending) return;
+              setOtpSending(true);
+              try {
+                await onSubmitOtp(otpValue.trim());
+                setOtpValue("");
+              } finally {
+                setOtpSending(false);
+              }
+            }}
+          >
+            <KeyRound size={14} className="text-[var(--warning)] flex-shrink-0" />
+            <input
+              type="text"
+              value={otpValue}
+              onChange={(e) => setOtpValue(e.target.value)}
+              placeholder="Código OTP"
+              className="w-24 px-2 py-1 rounded-lg bg-surface-hover border border-border text-xs text-ink placeholder:text-ink-3 focus:outline-none focus:ring-1 focus:ring-primary"
+              disabled={otpSending}
+              autoFocus
+            />
+            <button
+              type="submit"
+              disabled={!otpValue.trim() || otpSending}
+              className="px-2.5 py-1.5 rounded-lg bg-[var(--warning-soft,var(--warning)/.1)] text-[var(--warning)] text-xs font-medium hover:opacity-80 transition-opacity disabled:opacity-40"
+            >
+              {otpSending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+            </button>
+          </form>
         )}
         <button
           onClick={onRemove}

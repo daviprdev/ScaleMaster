@@ -369,6 +369,19 @@ export default function ContasAdsPage() {
                   await fetch(`/api/ads/contas/${perfil.id}/continuar`, { method: "POST" });
                   fetchData();
                 }}
+                onSubmitOtp={async (otp: string) => {
+                  const res = await fetch(`/api/ads/contas/${perfil.id}/continuar`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ otp }),
+                  });
+                  if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    alert(data.error || "Erro ao enviar OTP");
+                    return;
+                  }
+                  fetchData();
+                }}
                 onRemove={async () => {
                   await fetch(`/api/ads/contas/${perfil.id}`, { method: "DELETE" });
                   fetchData();
