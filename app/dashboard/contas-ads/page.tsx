@@ -31,6 +31,7 @@ export default function ContasAdsPage() {
   const [loteOpen, setLoteOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const [cmdCopiado, setCmdCopiado] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchData = useCallback(async () => {
@@ -187,12 +188,15 @@ export default function ContasAdsPage() {
           <div className="flex items-center gap-2">
             {agent && (
               <button
-                onClick={() => {
-                  window.location.href = "scalemaster-adspower://start";
+                onClick={async () => {
+                  const cmd = "cd agente-adspower && node supervisor.mjs";
+                  await navigator.clipboard.writeText(cmd);
+                  setCmdCopiado(true);
+                  setTimeout(() => setCmdCopiado(false), 4000);
                 }}
-                className="px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors"
               >
-                Iniciar agente
+                {cmdCopiado ? <><Check size={14} className="text-[var(--success)]" /> Comando copiado</> : <><Clipboard size={14} /> Iniciar agente</>}
               </button>
             )}
             <button
