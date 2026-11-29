@@ -206,7 +206,12 @@ async function runJob(jobInfo) {
 async function tick() {
   await syncMedias();
 
-  const count = await contarPerfis();
+  let count = 0;
+  try {
+    count = await contarPerfis();
+  } catch {
+    // AdsPower não está rodando — continua sem travar
+  }
   if (count >= MAX_SLOTS) {
     return;
   }
