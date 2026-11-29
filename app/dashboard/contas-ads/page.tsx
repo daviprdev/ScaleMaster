@@ -189,10 +189,6 @@ export default function ContasAdsPage() {
             {agent && (
               <a
                 href="scalemaster-adspower://start"
-                onClick={(e) => {
-                  e.preventDefault();
-                  window.location.href = "scalemaster-adspower://start";
-                }}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm text-ink-2 hover:bg-surface-hover transition-colors cursor-pointer"
               >
                 <Play size={14} /> Iniciar agente
