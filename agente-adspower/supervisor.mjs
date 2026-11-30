@@ -287,7 +287,7 @@ async function tick() {
     count = await contarPerfis();
   } catch (err) {
     logFile(`AdsPower offline (${err.message.slice(0, 80)}) — sem pegar jobs`);
-    return;
+    throw err;
   }
   if (count >= MAX_SLOTS) {
     return;
