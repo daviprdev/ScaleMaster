@@ -65,15 +65,19 @@ export async function novaConta({ jobId, input, sessaoDir, mediaDirs, log, onSta
     const page = pages[0] || await browser.newPage();
 
     // 3. Verificar IP da proxy
-    log("verificar_proxy", `Esperado: ${proxy.host}`);
-    await page.goto("https://ipinfo.io/json", { waitUntil: "networkidle2", timeout: 30000 });
-    const ipData = await page.evaluate(() => JSON.parse(document.body.innerText));
-    if (ipData.ip !== proxy.host) {
-      onStatus("caida", "PROXY_FORA");
-      await cleanup();
-      return;
+    if (proxy && proxy.host) {
+      log("verificar_proxy", `Esperado: ${proxy.host}`);
+      await page.goto("https://ipinfo.io/json", { waitUntil: "networkidle2", timeout: 30000 });
+      const ipData = await page.evaluate(() => JSON.parse(document.body.innerText));
+      if (ipData.ip !== proxy.host) {
+        onStatus("caida", "PROXY_FORA");
+        await cleanup();
+        return;
+      }
+      log("proxy_ok", `IP: ${ipData.ip}, País: ${ipData.country}`);
+    } else {
+      log("verificar_proxy", "Sem proxy — usando IP direto");
     }
-    log("proxy_ok", `IP: ${ipData.ip}, País: ${ipData.country}`);
 
     // 4. Scroll antes de criar conta
     log("scroll_inicial", "Scroll de aquecimento 15-25s");
