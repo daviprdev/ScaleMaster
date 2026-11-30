@@ -17,30 +17,40 @@ function authHeaders() {
   return h;
 }
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function call(path, params = {}) {
   const url = new URL(path, BASE);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
-  const res = await fetch(url, { headers: authHeaders() });
-  const json = await res.json();
-  if (json.code !== 0) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(url, { headers: authHeaders() });
+    const json = await res.json();
+    if (json.code === 0) return json.data;
+    if (json.msg?.includes("Too many request") && attempt < 2) {
+      await wait(3000 * (attempt + 1));
+      continue;
+    }
     throw new Error(`AdsPower ${path}: ${json.msg ?? JSON.stringify(json)}`);
   }
-  return json.data;
 }
 
 async function callPost(path, body = {}) {
-  const res = await fetch(`${BASE}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify(body),
-  });
-  const json = await res.json();
-  if (json.code !== 0) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(`${BASE}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json();
+    if (json.code === 0) return json.data;
+    if (json.msg?.includes("Too many request") && attempt < 2) {
+      await wait(3000 * (attempt + 1));
+      continue;
+    }
     throw new Error(`AdsPower POST ${path}: ${json.msg ?? JSON.stringify(json)}`);
   }
-  return json.data;
 }
 
 export async function criarPerfil({ name, proxy, fingerprint }) {
