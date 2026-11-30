@@ -2,15 +2,31 @@
  * Cliente da API local do AdsPower (http://127.0.0.1:50325).
  * Sem dependências externas: usa fetch nativo do Node 18+.
  */
+import { readFileSync } from "fs";
+import { join, resolve } from "path";
 
 const BASE = "http://127.0.0.1:50325";
+
+let _apiKey = "";
+try {
+  const cfg = JSON.parse(readFileSync(join(resolve("."), "config.json"), "utf-8"));
+  _apiKey = cfg.adsApiKey || "";
+} catch {}
+
+export function setApiKey(key) { _apiKey = key; }
+
+function authHeaders() {
+  const h = {};
+  if (_apiKey) h["Authorization"] = `Bearer ${_apiKey}`;
+  return h;
+}
 
 async function call(path, params = {}) {
   const url = new URL(path, BASE);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
-  const res = await fetch(url);
+  const res = await fetch(url, { headers: authHeaders() });
   const json = await res.json();
   if (json.code !== 0) {
     throw new Error(`AdsPower ${path}: ${json.msg ?? JSON.stringify(json)}`);
@@ -21,7 +37,7 @@ async function call(path, params = {}) {
 async function callPost(path, body = {}) {
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(body),
   });
   const json = await res.json();

@@ -12,7 +12,7 @@ import { totalmem } from "os";
 import { randomInt } from "crypto";
 import { createHash } from "crypto";
 import { novaConta } from "./fluxos/nova-conta.mjs";
-import { contarPerfis } from "./lib/api.mjs";
+import { contarPerfis, setApiKey } from "./lib/api.mjs";
 
 const CONFIG_FILE = join(resolve("."), "config.json");
 const SESSAO_DIR = join(resolve("."), "sessoes");
@@ -49,6 +49,7 @@ while (!config) {
 
 const TOKEN = config.token;
 const SAAS_URL = config.saasUrl || "https://scalemaster.tech";
+if (config.adsApiKey) setApiKey(config.adsApiKey);
 
 logFile(`Agente AdsPower v1.0.0`);
 logFile(`token: ${TOKEN ? TOKEN.slice(0, 8) + "..." : "VAZIO"}`);
@@ -232,6 +233,16 @@ async function runJob(jobInfo) {
     }, 3000);
   });
 
+  // Verificar AdsPower antes de iniciar
+  try {
+    await contarPerfis();
+  } catch (err) {
+    log("adspower_offline", `AdsPower não responde: ${err.message.slice(0, 80)}`);
+    logFile(`Job ${jobId.slice(0, 8)} adiado — AdsPower offline`);
+    running.delete(jobId);
+    return;
+  }
+
   try {
     await novaConta({
       jobId,
@@ -253,7 +264,12 @@ async function runJob(jobInfo) {
     });
   } catch (err) {
     log("erro", err.message);
-    await updateStatus(perfilId, "caida", err.message.slice(0, 200));
+    const isConnectionError = err.message.includes("ECONNREFUSED") || err.message.includes("fetch failed");
+    if (isConnectionError) {
+      logFile(`Job ${jobId.slice(0, 8)} falhou por conexão — NÃO marcado como caída`);
+    } else {
+      await updateStatus(perfilId, "caida", err.message.slice(0, 200));
+    }
   } finally {
     running.delete(jobId);
   }
@@ -265,8 +281,9 @@ async function tick() {
   let count = 0;
   try {
     count = await contarPerfis();
-  } catch {
-    // AdsPower não está rodando — continua sem travar
+  } catch (err) {
+    logFile(`AdsPower offline (${err.message.slice(0, 80)}) — sem pegar jobs`);
+    return;
   }
   if (count >= MAX_SLOTS) {
     return;
