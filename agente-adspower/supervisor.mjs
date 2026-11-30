@@ -300,9 +300,11 @@ async function tick() {
   if (now - lastSubmitAt < cooldown) return;
 
   const jobs = await fetchJobs();
+  logFile(`tick: perfis=${count}, running=${running.size}, jobs=${jobs.length}`);
   if (!jobs.length) return;
 
   const job = jobs[0];
+  logFile(`Pegando job ${job.jobId.slice(0, 8)} (perfil ${job.perfilId.slice(0, 8)})`);
   lastSubmitAt = Date.now();
   running.set(job.jobId, runJob(job));
 }
