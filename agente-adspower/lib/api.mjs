@@ -2,18 +2,14 @@
  * Cliente da API local do AdsPower (http://127.0.0.1:50325).
  * Sem dependências externas: usa fetch nativo do Node 18+.
  */
-import { readFileSync } from "fs";
-import { join, resolve } from "path";
-
 const BASE = "http://127.0.0.1:50325";
 
 let _apiKey = "";
-try {
-  const cfg = JSON.parse(readFileSync(join(resolve("."), "config.json"), "utf-8"));
-  _apiKey = cfg.adsApiKey || "";
-} catch {}
 
-export function setApiKey(key) { _apiKey = key; }
+export function setApiKey(key) {
+  _apiKey = key;
+  console.log(`[api] API key configurada (${key ? key.slice(0, 8) + "..." : "VAZIA"})`);
+}
 
 function authHeaders() {
   const h = {};

@@ -49,7 +49,11 @@ while (!config) {
 
 const TOKEN = config.token;
 const SAAS_URL = config.saasUrl || "https://scalemaster.tech";
-if (config.adsApiKey) setApiKey(config.adsApiKey);
+if (config.adsApiKey) {
+  setApiKey(config.adsApiKey);
+} else {
+  logFile("AVISO: adsApiKey não encontrada no config.json — AdsPower pode rejeitar chamadas");
+}
 
 logFile(`Agente AdsPower v1.0.0`);
 logFile(`token: ${TOKEN ? TOKEN.slice(0, 8) + "..." : "VAZIO"}`);
