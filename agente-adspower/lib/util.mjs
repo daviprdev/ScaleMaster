@@ -78,6 +78,6 @@ export function iphoneFingerprint(proxy) {
     device_pixel_ratio: 3,
     touch: true,
     timezone: "America/Sao_Paulo",
-    language: "pt-BR,pt",
+    language: ["pt-BR", "pt"],
   };
 }
