@@ -93,6 +93,31 @@ export async function novaConta({ jobId, input, sessaoDir, mediaDirs, log, onSta
     log("signup", "Abrindo formulário de cadastro");
     await page.goto("https://www.instagram.com/accounts/emailsignup/", { waitUntil: "networkidle2", timeout: 30000 });
 
+    // Mobile pode redirecionar para landing page — clicar em "cadastrar-se"
+    const signupForm = await page.$('input[name="fullName"]');
+    if (!signupForm) {
+      log("signup", "Formulário não apareceu — procurando link de cadastro");
+      const signupLink = await page.evaluateHandle(() => {
+        const links = [...document.querySelectorAll("a")];
+        return links.find((a) =>
+          /cadastr|sign.?up|create.?account/i.test(a.textContent) ||
+          a.href?.includes("/accounts/emailsignup")
+        );
+      });
+      if (signupLink && signupLink.asElement()) {
+        await signupLink.asElement().click();
+        await page.waitForNavigation({ waitUntil: "networkidle2", timeout: 15000 }).catch(() => {});
+        await sleep(2000);
+      }
+      const formRetry = await page.$('input[name="fullName"]');
+      if (!formRetry) {
+        // Tentar URL direta do desktop como fallback
+        log("signup", "Tentando URL de signup desktop");
+        await page.goto("https://www.instagram.com/accounts/emailsignup/?force_classic_signup=true", { waitUntil: "networkidle2", timeout: 30000 });
+        await sleep(2000);
+      }
+    }
+
     // Verificar captcha
     const hasCaptcha = await page.evaluate(() =>
       !!document.querySelector("iframe[src*='captcha']") || !!document.querySelector("[data-testid='captcha']")
@@ -110,6 +135,11 @@ export async function novaConta({ jobId, input, sessaoDir, mediaDirs, log, onSta
     const birthday = randomBirthday();
 
     // Preencher nome
+    const nameInput = await page.$('input[name="fullName"]');
+    if (!nameInput) {
+      const html = await page.evaluate(() => document.body.innerText.slice(0, 500));
+      throw new Error(`Formulário de cadastro não encontrado. Tela: ${html.slice(0, 200)}`);
+    }
     await clickCenter(page, 'input[name="fullName"]');
     await humanType(page, full);
     await randomDelay(300, 600);
