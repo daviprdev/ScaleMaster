@@ -251,7 +251,7 @@ async function runJob(jobInfo) {
     await novaConta({
       jobId,
       input: {
-        proxy: input.proxies?.[0] ?? { host: "", port: "", user: "", pass: "" },
+        proxy: input.proxies?.[0] ?? null,
         portalLink: input.portalLink,
         linkSaas: input.linkSaas,
         linkSuite: input.linkSuite,

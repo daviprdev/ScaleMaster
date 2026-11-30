@@ -44,20 +44,23 @@ async function callPost(path, body = {}) {
 }
 
 export async function criarPerfil({ name, proxy, fingerprint }) {
+  const hasProxy = proxy && proxy.host && proxy.port;
   return callPost("/api/v1/user/create", {
     name,
     group_id: "0",
-    platform: "instagram",
     fingerprint_config: {
       ...fingerprint,
     },
-    proxy_config: {
-      proxy_type: "https",
-      proxy_host: proxy.host,
-      proxy_port: proxy.port,
-      proxy_user: proxy.user,
-      proxy_password: proxy.pass,
-    },
+    user_proxy_config: hasProxy
+      ? {
+          proxy_soft: "other",
+          proxy_type: "http",
+          proxy_host: proxy.host,
+          proxy_port: String(proxy.port),
+          proxy_user: proxy.user || "",
+          proxy_password: proxy.pass || "",
+        }
+      : { proxy_soft: "no_proxy" },
   });
 }
 
