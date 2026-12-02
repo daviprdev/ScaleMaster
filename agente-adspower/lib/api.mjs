@@ -39,11 +39,16 @@ function isTransient(err) {
 
 function buildUrl(path, params = {}) {
   const url = new URL(path, BASE);
-  if (_apiKey) url.searchParams.set("api_key", _apiKey);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
   return url;
+}
+
+function authHeaders() {
+  const h = {};
+  if (_apiKey) h["Authorization"] = `Bearer ${_apiKey}`;
+  return h;
 }
 
 async function call(path, params = {}) {
@@ -53,7 +58,7 @@ async function call(path, params = {}) {
   for (let attempt = 0; attempt < 3; attempt++) {
     let res, json;
     try {
-      res = await fetch(url);
+      res = await fetch(url, { headers: authHeaders() });
       json = await res.json();
     } catch (err) {
       if (isTransient(err) && attempt < 2) {
@@ -82,7 +87,7 @@ async function callPost(path, body = {}) {
     try {
       res = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       json = await res.json();
