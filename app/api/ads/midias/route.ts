@@ -31,10 +31,14 @@ export async function POST(req: NextRequest) {
   }
 
   const media = Array.isArray(body.media) ? body.media : [];
+  const adsProfiles = Array.isArray(body.adsProfiles) ? body.adsProfiles : undefined;
+
+  const updatePayload: Record<string, unknown> = { media, last_seen_at: new Date().toISOString() };
+  if (adsProfiles !== undefined) updatePayload.ads_profiles = adsProfiles;
 
   const { error: updateErr } = await admin
     .from("emulator_agents")
-    .update({ media, last_seen_at: new Date().toISOString() })
+    .update(updatePayload)
     .eq("id", (agent as { id: string }).id);
 
   if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });

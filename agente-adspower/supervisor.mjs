@@ -14,7 +14,7 @@ import { totalmem } from "os";
 import { randomInt } from "crypto";
 import { createHash } from "crypto";
 import { novaConta } from "./fluxos/nova-conta.mjs";
-import { setApiKey, checkAlive } from "./lib/api.mjs";
+import { setApiKey, checkAlive, listarPerfis } from "./lib/api.mjs";
 
 const CONFIG_FILE = join(resolve("."), "config.json");
 const SESSAO_DIR = join(resolve("."), "sessoes");
@@ -81,11 +81,25 @@ async function syncMedias() {
     } catch {}
   }
 
+  let adsProfiles = [];
+  try {
+    const data = await listarPerfis(1, 100);
+    adsProfiles = (data?.list ?? []).map((p) => ({
+      id: p.user_id,
+      serial: p.serial_number,
+      name: p.name || "",
+      remark: p.remark || "",
+      group: p.group_name || "",
+    }));
+  } catch (err) {
+    logFile(`Sync perfis AdsPower falhou: ${err.message}`);
+  }
+
   try {
     await fetch(`${SAAS_URL}/api/ads/midias`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
-      body: JSON.stringify({ media }),
+      body: JSON.stringify({ media, adsProfiles }),
     });
   } catch (err) {
     console.error(`[supervisor] Sync midias falhou: ${err.message}`);

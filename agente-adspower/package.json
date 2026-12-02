@@ -5,5 +5,8 @@
   "private": true,
   "scripts": {
     "start": "node supervisor.mjs"
+  },
+  "dependencies": {
+    "puppeteer-core": "^25.19.0"
   }
 }

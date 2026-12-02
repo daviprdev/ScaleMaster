@@ -1,18 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { X, Loader2 } from "lucide-react";
+import { X, Loader2, Check } from "lucide-react";
+import type { AdsAvailableProfile } from "@/lib/ads/types";
 
 interface Props {
   agentId: string;
   mediaStory: number;
   mediaPerfil: number;
+  availableProfiles: AdsAvailableProfile[];
+  usedProfileIds: string[];
   onClose: () => void;
   onCreated: () => void;
 }
 
-export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreated }: Props) {
-  const [adsProfileIds, setAdsProfileIds] = useState("");
+export function LoteDialog({ agentId, mediaStory, mediaPerfil, availableProfiles, usedProfileIds, onClose, onCreated }: Props) {
+  const freeProfiles = availableProfiles.filter((p) => !usedProfileIds.includes(p.id));
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [portalLink, setPortalLink] = useState("https://portalapi.shop/mail");
   const [linkSaas, setLinkSaas] = useState("");
   const [linkSuite, setLinkSuite] = useState("https://business.facebook.com/business/loginpage/?next=https%3A%2F%2Fbusiness.facebook.com%2F%3Fnav_ref%3Dbiz_unified_f3_login_page_to_mbs&login_options%5B0%5D=FB&login_options%5B1%5D=IG&login_options%5B2%5D=SSO&config_ref=biz_login_tool_flavor_mbs");
@@ -23,21 +27,34 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const idCount = adsProfileIds
-    .split(/[\n,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean).length;
+  const toggle = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAll = () => {
+    if (selected.size === freeProfiles.length) {
+      setSelected(new Set());
+    } else {
+      setSelected(new Set(freeProfiles.map((p) => p.id)));
+    }
+  };
 
   const handleSubmit = async () => {
     setSubmitting(true);
     setError(null);
     try {
+      const ids = Array.from(selected).join("\n");
       const res = await fetch("/api/ads/contas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           agentId,
-          adsProfileIds,
+          adsProfileIds: ids,
           proxy: proxy.trim() || undefined,
           portalLink,
           linkSaas,
@@ -74,18 +91,50 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
 
         {/* Body */}
         <div className="px-6 py-5 space-y-4 max-h-[70vh] overflow-y-auto">
-          {/* IDs dos perfis AdsPower */}
+          {/* Perfis do AdsPower */}
           <div>
-            <label className="block text-xs font-medium text-ink-2 mb-1.5">
-              IDs dos perfis AdsPower {idCount > 0 && <span className="text-ink-3">({idCount})</span>}
-            </label>
-            <textarea
-              rows={4}
-              value={adsProfileIds}
-              onChange={(e) => setAdsProfileIds(e.target.value)}
-              placeholder={"Cole os IDs dos perfis do AdsPower, um por linha\nEx: jb1abc2\njc3def4"}
-              className="w-full px-3 py-2.5 rounded-xl border border-line bg-transparent text-sm text-ink placeholder:text-ink-3 focus:outline-none focus:ring-1 focus:ring-primary resize-none font-mono"
-            />
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-ink-2">
+                Perfis do AdsPower {selected.size > 0 && <span className="text-primary">({selected.size})</span>}
+              </label>
+              {freeProfiles.length > 0 && (
+                <button onClick={selectAll} className="text-xs text-primary hover:underline">
+                  {selected.size === freeProfiles.length ? "Desmarcar todos" : "Selecionar todos"}
+                </button>
+              )}
+            </div>
+            {freeProfiles.length === 0 ? (
+              <p className="text-sm text-ink-3 py-3 text-center">
+                {availableProfiles.length === 0
+                  ? "Nenhum perfil encontrado no AdsPower. Aguarde o agente sincronizar."
+                  : "Todos os perfis já estão em uso."}
+              </p>
+            ) : (
+              <div className="space-y-1 max-h-40 overflow-y-auto rounded-xl border border-line p-2">
+                {freeProfiles.map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => toggle(p.id)}
+                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left text-sm transition-colors ${
+                      selected.has(p.id)
+                        ? "bg-primary/10 border border-primary/30"
+                        : "hover:bg-surface-hover border border-transparent"
+                    }`}
+                  >
+                    <div className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 ${
+                      selected.has(p.id)
+                        ? "bg-primary text-white"
+                        : "border border-line"
+                    }`}>
+                      {selected.has(p.id) && <Check size={12} />}
+                    </div>
+                    <span className="font-mono text-ink-2">#{p.serial}</span>
+                    <span className="text-ink truncate">{p.remark || p.name || p.id}</span>
+                    {p.group && <span className="text-ink-3 text-xs ml-auto">{p.group}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Portal link */}
@@ -193,11 +242,11 @@ export function LoteDialog({ agentId, mediaStory, mediaPerfil, onClose, onCreate
           </button>
           <button
             onClick={handleSubmit}
-            disabled={submitting || idCount === 0}
+            disabled={submitting || selected.size === 0}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-primary text-white text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
           >
             {submitting && <Loader2 size={14} className="animate-spin" />}
-            Criar lote ({idCount})
+            Criar lote ({selected.size})
           </button>
         </div>
       </div>

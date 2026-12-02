@@ -44,12 +44,21 @@ export interface AdsAgent {
   hostname: string | null;
   slots: number | null;
   media: AdsAgentMedia;
+  adsProfiles: AdsAvailableProfile[];
   criadoEm: string;
 }
 
 export interface AdsAgentMedia {
   story: string[];
   perfil: string[];
+}
+
+export interface AdsAvailableProfile {
+  id: string;
+  serial: string;
+  name: string;
+  remark: string;
+  group: string;
 }
 
 export interface AdsResponse {

@@ -3,6 +3,7 @@ import { isMissingSchemaError } from "@/lib/queue-insights/load";
 import type {
   AdsAgent,
   AdsAgentMedia,
+  AdsAvailableProfile,
   AdsContadores,
   AdsLote,
   AdsPerfil,
@@ -31,12 +32,26 @@ function parseMedia(raw: unknown): AdsAgentMedia {
   return { story, perfil };
 }
 
+function parseAdsProfiles(raw: unknown): AdsAvailableProfile[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null && typeof (p as Record<string, unknown>).id === "string")
+    .map((p) => ({
+      id: p.id as string,
+      serial: typeof p.serial === "string" ? p.serial : "",
+      name: typeof p.name === "string" ? p.name : "",
+      remark: typeof p.remark === "string" ? p.remark : "",
+      group: typeof p.group === "string" ? p.group : "",
+    }));
+}
+
 interface AgentRow {
   id: string;
   hostname: string | null;
   agent_version: string | null;
   slots: number | null;
   media: unknown;
+  ads_profiles: unknown;
   last_seen_at: string | null;
   created_at: string;
 }
@@ -77,7 +92,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
 
   const { data: agentRows, error: agentErr } = await admin
     .from("emulator_agents")
-    .select("id, hostname, agent_version, slots, media, last_seen_at, created_at")
+    .select("id, hostname, agent_version, slots, media, ads_profiles, last_seen_at, created_at")
     .eq("user_id", userId)
     .eq("kind", "ads")
     .order("last_seen_at", { ascending: false, nullsFirst: false });
@@ -97,6 +112,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
     hostname: r.hostname,
     slots: r.slots,
     media: parseMedia(r.media),
+    adsProfiles: parseAdsProfiles(r.ads_profiles),
     criadoEm: r.created_at,
   }));
 

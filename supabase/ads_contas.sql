@@ -29,6 +29,7 @@ create index if not exists emulator_agents_user_idx on public.emulator_agents (u
 alter table public.emulator_agents add column if not exists kind  text    not null default 'mumu';
 alter table public.emulator_agents add column if not exists slots integer;
 alter table public.emulator_agents add column if not exists media jsonb   not null default '[]'::jsonb;
+alter table public.emulator_agents add column if not exists ads_profiles jsonb not null default '[]'::jsonb;
 
 alter table public.emulator_agents enable row level security;
 revoke all on public.emulator_agents from anon, authenticated;

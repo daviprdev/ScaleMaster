@@ -417,6 +417,8 @@ export default function ContasAdsPage() {
           agentId={agent.id}
           mediaStory={agent.media.story.length}
           mediaPerfil={agent.media.perfil.length}
+          availableProfiles={agent.adsProfiles ?? []}
+          usedProfileIds={lotes.flatMap((l) => l.perfis.map((p) => p.adsProfileId).filter((id): id is string => !!id))}
           onClose={() => setLoteOpen(false)}
           onCreated={() => { setLoteOpen(false); fetchData(); }}
         />
