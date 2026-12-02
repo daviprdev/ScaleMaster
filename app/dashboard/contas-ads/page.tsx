@@ -86,7 +86,7 @@ export default function ContasAdsPage() {
 
   const copiarComando = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText("cd agente-adspower && node supervisor.mjs");
+      await navigator.clipboard.writeText("cd agente-adspower\nnode supervisor.mjs");
       setCmdCopiado(true);
       setTimeout(() => setCmdCopiado(false), 2000);
     } catch {}
@@ -213,17 +213,24 @@ export default function ContasAdsPage() {
         {agent && !agent.online && (
           <div className="mt-3 p-4 rounded-xl bg-surface-hover space-y-2">
             <p className="text-xs text-ink-3 font-medium uppercase tracking-wide">Iniciar agente</p>
-            <div className="flex items-center gap-2">
-              <code className="text-xs text-ink select-all flex-1 bg-surface px-3 py-2 rounded-lg font-mono">cd agente-adspower &amp;&amp; node supervisor.mjs</code>
-              <button
-                onClick={copiarComando}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface transition-colors flex-shrink-0"
-              >
-                {cmdCopiado ? <CheckCircle2 size={12} /> : <Copy size={12} />}
-                {cmdCopiado ? "Copiado" : "Copiar"}
-              </button>
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-ink-3 w-12 flex-shrink-0">Pasta</span>
+                <code className="text-xs text-ink select-all flex-1 bg-surface px-3 py-2 rounded-lg font-mono">cd agente-adspower</code>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-ink-3 w-12 flex-shrink-0">Iniciar</span>
+                <code className="text-xs text-ink select-all flex-1 bg-surface px-3 py-2 rounded-lg font-mono">node supervisor.mjs</code>
+              </div>
             </div>
-            <p className="text-[11px] text-ink-3">Cole no terminal (PowerShell) na pasta do projeto. O AdsPower precisa estar aberto.</p>
+            <button
+              onClick={copiarComando}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface transition-colors"
+            >
+              {cmdCopiado ? <CheckCircle2 size={12} /> : <Copy size={12} />}
+              {cmdCopiado ? "Copiado" : "Copiar tudo"}
+            </button>
+            <p className="text-[11px] text-ink-3">Cole no terminal na pasta do projeto. O AdsPower precisa estar aberto.</p>
           </div>
         )}
       </div>
