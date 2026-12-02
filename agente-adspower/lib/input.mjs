@@ -24,7 +24,7 @@ export async function humanType(page, text) {
       key: ch,
       code: `Key${ch.toUpperCase()}`,
     });
-    await new Promise((r) => setTimeout(r, randomInt(60, 141)));
+    await new Promise((r) => setTimeout(r, randomInt(15, 46)));
   }
   await client.detach();
 }
