@@ -12,12 +12,7 @@ import {
   XCircle,
   Link2,
   RefreshCw,
-  Play,
-  Terminal,
   Copy,
-  FileText,
-  Clock,
-  ExternalLink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AdsResponse, AdsAgent, AdsLote, AdsPerfil, AdsContadores } from "@/lib/ads/types";
@@ -35,13 +30,8 @@ export default function ContasAdsPage() {
   const [loteOpen, setLoteOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
-  const [mostrarAlternativas, setMostrarAlternativas] = useState(false);
   const [cmdCopiado, setCmdCopiado] = useState(false);
-  const [aguardandoAgente, setAguardandoAgente] = useState(false);
-  const [countdown, setCountdown] = useState(0);
-  const [mostrarChecklist, setMostrarChecklist] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchData = useCallback(async () => {
     try {
@@ -94,51 +84,18 @@ export default function ContasAdsPage() {
     }
   };
 
-  const iniciarAgente = useCallback(() => {
-    setAguardandoAgente(true);
-    setMostrarChecklist(false);
-    setCountdown(30);
-    if (countdownRef.current) clearInterval(countdownRef.current);
-    countdownRef.current = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          if (countdownRef.current) clearInterval(countdownRef.current);
-          setAguardandoAgente(false);
-          setMostrarChecklist(true);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  }, []);
-
-  useEffect(() => {
-    return () => { if (countdownRef.current) clearInterval(countdownRef.current); };
-  }, []);
-
   const copiarComando = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText("cd agente-adspower; node supervisor.mjs");
+      await navigator.clipboard.writeText("cd agente-adspower && node supervisor.mjs");
       setCmdCopiado(true);
       setTimeout(() => setCmdCopiado(false), 2000);
-    } catch {
-      setMostrarAlternativas(true);
-    }
+    } catch {}
   }, []);
 
   const contadores = data?.contadores ?? EMPTY_CONTADORES;
   const agents = data?.agents ?? [];
   const lotes = data?.lotes ?? [];
   const agent = agents[0] ?? null;
-
-  useEffect(() => {
-    if (aguardandoAgente && agent?.online) {
-      setAguardandoAgente(false);
-      setMostrarChecklist(false);
-      setCountdown(0);
-      if (countdownRef.current) clearInterval(countdownRef.current);
-    }
-  }, [aguardandoAgente, agent?.online]);
 
   const statCards = [
     { label: "Total", value: contadores.total, icon: Users, color: "text-primary-2" },
@@ -236,38 +193,6 @@ export default function ContasAdsPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {agent && (
-              <a
-                href="scalemaster-adspower://start"
-                onClick={() => { if (!agent.online) iniciarAgente(); }}
-                className={cn(
-                  "flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium transition-all cursor-pointer",
-                  agent.online
-                    ? "border border-line text-ink-2 hover:bg-surface-hover"
-                    : "bg-gradient-primary text-white hover:opacity-90"
-                )}
-              >
-                {aguardandoAgente ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" />
-                    Aguardando ({countdown}s)
-                  </>
-                ) : (
-                  <>
-                    <Play size={14} /> Iniciar agente
-                  </>
-                )}
-              </a>
-            )}
-            {agent && (
-              <button
-                onClick={() => setMostrarAlternativas((v) => !v)}
-                className="p-2 rounded-xl border border-line text-ink-3 hover:bg-surface-hover transition-colors"
-                title="Alternativas para iniciar"
-              >
-                <Terminal size={14} />
-              </button>
-            )}
             <button
               onClick={handleGenerate}
               disabled={generating}
@@ -284,44 +209,21 @@ export default function ContasAdsPage() {
             <span className="text-xs">Copiado</span>
           </div>
         )}
-        {/* Alternativas de inicialização */}
-        {mostrarAlternativas && agent && (
-          <div className="mt-3 p-4 rounded-xl bg-surface-hover space-y-3">
-            <p className="text-xs text-ink-3 font-medium uppercase tracking-wide">Alternativas para iniciar</p>
-            <div className="flex flex-wrap gap-2">
+        {/* Comando para iniciar o agente — aparece quando offline */}
+        {agent && !agent.online && (
+          <div className="mt-3 p-4 rounded-xl bg-surface-hover space-y-2">
+            <p className="text-xs text-ink-3 font-medium uppercase tracking-wide">Iniciar agente</p>
+            <div className="flex items-center gap-2">
+              <code className="text-xs text-ink select-all flex-1 bg-surface px-3 py-2 rounded-lg font-mono">cd agente-adspower &amp;&amp; node supervisor.mjs</code>
               <button
                 onClick={copiarComando}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface transition-colors"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface transition-colors flex-shrink-0"
               >
                 {cmdCopiado ? <CheckCircle2 size={12} /> : <Copy size={12} />}
-                {cmdCopiado ? "Copiado" : "Copiar comando"}
+                {cmdCopiado ? "Copiado" : "Copiar"}
               </button>
-              <a
-                href="scalemaster-adspower://start"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface transition-colors"
-              >
-                <ExternalLink size={12} /> Abrir pelo link
-              </a>
             </div>
-            <div className="mt-2">
-              <p className="text-xs text-ink-3 mb-1">Comando manual (PowerShell):</p>
-              <code className="text-xs text-ink select-all block bg-surface p-2 rounded-lg">cd agente-adspower; node supervisor.mjs</code>
-            </div>
-          </div>
-        )}
-        {/* Checklist de diagnóstico após timeout */}
-        {mostrarChecklist && agent && (
-          <div className="mt-3 p-4 rounded-xl border border-[var(--warning)] bg-[var(--warning-soft)] space-y-2">
-            <div className="flex items-center gap-2 text-[var(--warning)]">
-              <AlertCircle size={14} />
-              <span className="text-xs font-semibold">Agente não conectou em 30s</span>
-            </div>
-            <ul className="text-xs text-ink-2 space-y-1.5 ml-5 list-disc">
-              <li>O Chrome pode ter bloqueado o protocolo. Vá em <code className="text-[10px]">chrome://settings/content/handlers</code> e remova <code className="text-[10px]">scalemaster-adspower</code> da lista.</li>
-              <li>Use o <strong>.cmd da Área de Trabalho</strong>: &quot;Iniciar Agente AdsPower.cmd&quot;</li>
-              <li>Ou cole no terminal: <code className="text-[10px]">cd agente-adspower; node supervisor.mjs</code></li>
-              <li>Confira o log em <code className="text-[10px]">agente-adspower/agente-inicio.log</code></li>
-            </ul>
+            <p className="text-[11px] text-ink-3">Cole no terminal (PowerShell) na pasta do projeto. O AdsPower precisa estar aberto.</p>
           </div>
         )}
       </div>
