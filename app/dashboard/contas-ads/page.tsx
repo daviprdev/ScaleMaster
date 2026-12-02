@@ -86,7 +86,7 @@ export default function ContasAdsPage() {
 
   const copiarComando = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText("node supervisor.mjs");
+      await navigator.clipboard.writeText("cd %USERPROFILE%\\OneDrive\\Documentos\\ScaleMaster\\agente-adspower\nnode supervisor.mjs");
       setCmdCopiado(true);
       setTimeout(() => setCmdCopiado(false), 2000);
     } catch {}
@@ -213,17 +213,20 @@ export default function ContasAdsPage() {
         {agent && !agent.online && (
           <div className="mt-3 p-4 rounded-xl bg-surface-hover space-y-2">
             <p className="text-xs text-ink-3 font-medium uppercase tracking-wide">Iniciar agente</p>
-            <div className="flex items-center gap-2">
-              <code className="text-xs text-ink select-all flex-1 bg-surface px-3 py-2 rounded-lg font-mono">node supervisor.mjs</code>
-              <button
-                onClick={copiarComando}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface transition-colors flex-shrink-0"
-              >
-                {cmdCopiado ? <CheckCircle2 size={12} /> : <Copy size={12} />}
-                {cmdCopiado ? "Copiado" : "Copiar"}
-              </button>
+            <div className="space-y-1.5">
+              <code className="text-xs text-ink select-all block bg-surface px-3 py-2 rounded-lg font-mono">cd %USERPROFILE%\OneDrive\Documentos\ScaleMaster\agente-adspower</code>
+              <div className="flex items-center gap-2">
+                <code className="text-xs text-ink select-all flex-1 bg-surface px-3 py-2 rounded-lg font-mono">node supervisor.mjs</code>
+                <button
+                  onClick={copiarComando}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface transition-colors flex-shrink-0"
+                >
+                  {cmdCopiado ? <CheckCircle2 size={12} /> : <Copy size={12} />}
+                  {cmdCopiado ? "Copiado" : "Copiar tudo"}
+                </button>
+              </div>
             </div>
-            <p className="text-[11px] text-ink-3">Executar na pasta <strong>agente-adspower</strong> do projeto. O AdsPower precisa estar aberto.</p>
+            <p className="text-[11px] text-ink-3">Cole as duas linhas no terminal (CMD). O AdsPower precisa estar aberto.</p>
           </div>
         )}
       </div>
