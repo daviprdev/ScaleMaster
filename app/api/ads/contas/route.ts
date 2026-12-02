@@ -45,11 +45,13 @@ export async function POST(req: NextRequest) {
   }
   if (!agent) return NextResponse.json({ error: "Agente não encontrado." }, { status: 404 });
 
+  const quantidade = value.adsProfileIds.length;
+
   const { data: lote, error: loteErr } = await admin
     .from("ads_lotes")
     .insert({
       user_id: user.id,
-      quantidade: value.quantidade,
+      quantidade,
       portal_link: value.portalLink,
       link_saas: value.linkSaas,
       link_suite: value.linkSuite,
@@ -67,7 +69,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: loteErr.message }, { status: 500 });
   }
 
-  const jobInserts = Array.from({ length: value.quantidade }, (_, i) => ({
+  const jobInserts = value.adsProfileIds.map((profileId, i) => ({
     user_id: user.id,
     agent_id: agent.id,
     kind: "ads-conta",
@@ -98,9 +100,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: jobsErr.message }, { status: 500 });
   }
 
-  const perfilInserts = ((jobs ?? []) as { id: string }[]).map((j) => ({
+  const perfilInserts = ((jobs ?? []) as { id: string }[]).map((j, i) => ({
     job_id: j.id,
     lote_id: lote.id,
+    ads_profile_id: value.adsProfileIds[i],
   }));
 
   const { error: perfisErr } = await admin

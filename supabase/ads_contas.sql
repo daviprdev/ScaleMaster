@@ -100,6 +100,8 @@ create table if not exists public.ads_perfis (
   criado_em        timestamptz not null default now()
 );
 
+alter table public.ads_perfis add column if not exists ads_profile_id text;
+
 create index if not exists ix_ads_perfis_lote on public.ads_perfis(lote_id, status);
 
 alter table public.ads_perfis enable row level security;

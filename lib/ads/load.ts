@@ -46,6 +46,7 @@ interface PerfilRow {
   job_id: string;
   lote_id: string;
   perfil_id: string | null;
+  ads_profile_id: string | null;
   username: string | null;
   status: string;
   motivo: string | null;
@@ -121,7 +122,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
   if (loteIds.length > 0) {
     const { data: pRows, error: pErr } = await admin
       .from("ads_perfis")
-      .select("id, job_id, lote_id, perfil_id, username, status, motivo, criado_em")
+      .select("id, job_id, lote_id, perfil_id, ads_profile_id, username, status, motivo, criado_em")
       .in("lote_id", loteIds)
       .order("criado_em", { ascending: true });
 
@@ -153,6 +154,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
           jobId: p.job_id,
           loteId: p.lote_id,
           perfilId: p.perfil_id,
+          adsProfileId: p.ads_profile_id,
           username: p.username,
           status: p.status as AdsPerfilStatus,
           motivo: p.motivo,

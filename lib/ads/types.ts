@@ -13,6 +13,7 @@ export interface AdsPerfil {
   jobId: string;
   loteId: string;
   perfilId: string | null;
+  adsProfileId: string | null;
   username: string | null;
   status: AdsPerfilStatus;
   motivo: string | null;
