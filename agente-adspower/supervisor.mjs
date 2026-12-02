@@ -1,9 +1,11 @@
 /**
  * Supervisor do agente AdsPower.
  *
+ * Perfis pré-criados pelo usuário na UI do AdsPower.
+ * O supervisor pega jobs do SaaS que já incluem o adsProfileId.
+ *
  * - maxLigadas = floor(ramTotalMb / 350) com teto 6
  * - Semáforo de submit: 1 a cada 180-300s
- * - Antes de abrir: se lista do AdsPower >= 22, esperar um fechar
  * - Polling de jobs do SaaS a cada 5s
  */
 import { readFileSync, existsSync, readdirSync, appendFileSync } from "fs";
@@ -12,7 +14,7 @@ import { totalmem } from "os";
 import { randomInt } from "crypto";
 import { createHash } from "crypto";
 import { novaConta } from "./fluxos/nova-conta.mjs";
-import { contarPerfis, setApiKey } from "./lib/api.mjs";
+import { setApiKey, checkAlive } from "./lib/api.mjs";
 
 const CONFIG_FILE = join(resolve("."), "config.json");
 const SESSAO_DIR = join(resolve("."), "sessoes");
@@ -26,7 +28,7 @@ function logFile(msg) {
 
 function loadConfig() {
   if (!existsSync(CONFIG_FILE)) {
-    const msg = `Falta ${CONFIG_FILE} com { "token": "smag_...", "saasUrl": "https://scalemaster.tech" }`;
+    const msg = `Falta ${CONFIG_FILE} com { "token": "smag_...", "saasUrl": "https://scalemaster.tech", "adsApiKey": "..." }`;
     console.error(`[supervisor] ${msg}`);
     logFile(`ERRO: ${msg}`);
     logFile("Aguardando 30s para tentar de novo...");
@@ -55,23 +57,18 @@ if (config.adsApiKey) {
   logFile("AVISO: adsApiKey não encontrada no config.json — AdsPower pode rejeitar chamadas");
 }
 
-logFile(`Agente AdsPower v1.0.0`);
+logFile(`Agente AdsPower v2.0.0`);
 logFile(`token: ${TOKEN ? TOKEN.slice(0, 8) + "..." : "VAZIO"}`);
 logFile(`SaaS: ${SAAS_URL}`);
 const MEDIA_STORY = config.mediaStory || join(process.env.USERPROFILE || "", "Documents", "ScaleMaster", "midias", "story");
 const MEDIA_PERFIL = config.mediaPerfil || join(process.env.USERPROFILE || "", "Documents", "ScaleMaster", "midias", "perfil");
-const MAX_SLOTS = 22;
 
 const ramTotalMb = Math.floor(totalmem() / 1024 / 1024);
 const maxLigadas = Math.min(6, Math.floor(ramTotalMb / 350));
 console.log(`[supervisor] RAM: ${ramTotalMb} MB, maxLigadas: ${maxLigadas}`);
 
-let running = new Map(); // jobId -> Promise
+let running = new Map();
 let lastSubmitAt = 0;
-
-function hashToken(t) {
-  return createHash("sha256").update(t).digest("hex");
-}
 
 async function syncMedias() {
   const media = [];
@@ -106,7 +103,12 @@ async function fetchJobs() {
     for (const lote of data.lotes ?? []) {
       for (const perfil of lote.perfis ?? []) {
         if (perfil.jobStatus === "queued" && !running.has(perfil.jobId)) {
-          jobs.push({ jobId: perfil.jobId, perfilId: perfil.id, lote });
+          jobs.push({
+            jobId: perfil.jobId,
+            perfilId: perfil.id,
+            adsProfileId: perfil.adsProfileId,
+            lote,
+          });
         }
       }
     }
@@ -118,8 +120,6 @@ async function fetchJobs() {
 }
 
 async function updateStatus(perfilId, status, motivo = null, adsPerfilId = null, username = null) {
-  // O agente atualiza no banco via o sync ou diretamente pelo SaaS
-  // decisão: por ora atualiza via fetch
   try {
     const body = { status, motivo };
     if (adsPerfilId) body.perfilId = adsPerfilId;
@@ -132,56 +132,22 @@ async function updateStatus(perfilId, status, motivo = null, adsPerfilId = null,
   } catch {}
 }
 
-async function decryptInput(inputEnc) {
-  // O agente precisa do ENCRYPTION_SECRET para decriptar o input
-  // decisão: o supervisor faz um request de decrypt ao SaaS
-  // Por segurança, o decrypt é feito localmente com a chave no config
-  const key = config.encryptionSecret;
-  if (!key) throw new Error("encryptionSecret não está no config.json");
-
-  const crypto = await import("crypto");
-  const parts = inputEnc.split(":");
-  if (parts.length !== 3) throw new Error("Formato de criptografia inválido");
-  const [ivB64, tagB64, encB64] = parts;
-  const iv = Buffer.from(ivB64, "base64");
-  const tag = Buffer.from(tagB64, "base64");
-  const enc = Buffer.from(encB64, "base64");
-  if (iv.length !== 12 || tag.length !== 16) throw new Error("Formato inválido");
-  const keyBuf = crypto.createHash("sha256").update(key).digest();
-  const decipher = crypto.createDecipheriv("aes-256-gcm", keyBuf, iv, { authTagLength: 16 });
-  decipher.setAuthTag(tag);
-  const decrypted = decipher.update(enc).toString("utf8") + decipher.final("utf8");
-  return JSON.parse(decrypted);
-}
-
 async function runJob(jobInfo) {
-  const { jobId, perfilId } = jobInfo;
+  const { jobId, perfilId, adsProfileId } = jobInfo;
   const ts = () => new Date().toISOString().slice(11, 23);
 
-  // Obter o input (criptografado no job)
-  let input;
-  try {
-    const res = await fetch(`${SAAS_URL}/api/ads`, { headers: { Authorization: `Bearer ${TOKEN}` } });
-    const data = await res.json();
-    let inputEnc = null;
-    for (const lote of data.lotes ?? []) {
-      for (const p of lote.perfis ?? []) {
-        if (p.jobId === jobId) {
-          // Preciso buscar o job diretamente
-          break;
-        }
-      }
-    }
-    // decisão: buscar o input_enc do job direto não é exposto pela rota GET.
-    // O agente manda o input no sync. Para simplificar, o input vem no lote.
-    input = jobInfo.lote;
-  } catch (err) {
-    console.error(`[job:${jobId}] Falha ao obter input: ${err.message}`);
+  if (!adsProfileId) {
+    logFile(`Job ${jobId.slice(0, 8)} sem adsProfileId — pulando`);
+    running.delete(jobId);
     return;
   }
 
+  const input = jobInfo.lote;
+
   const log = (etapa, detalhe) => {
-    console.log(`[${ts()}] [${jobId.slice(0, 8)}] ${etapa}: ${detalhe}`);
+    const msg = `[${ts()}] [${jobId.slice(0, 8)}] ${etapa}: ${detalhe}`;
+    console.log(msg);
+    logFile(msg);
   };
 
   const waitContinue = (timeoutMs) => new Promise((resolve) => {
@@ -214,7 +180,6 @@ async function runJob(jobInfo) {
         for (const lote of data.lotes ?? []) {
           for (const p of lote.perfis ?? []) {
             if (p.jobId === jobId && p.status === "criando" && p.jobStatus === "running") {
-              // Buscar o reply do job para extrair o OTP
               const jobRes = await fetch(`${SAAS_URL}/api/ads/jobs/${p.jobId}/reply`, {
                 headers: { Authorization: `Bearer ${TOKEN}` },
               });
@@ -224,9 +189,7 @@ async function runJob(jobInfo) {
                 if (reply.startsWith("otp:")) {
                   clearInterval(poll);
                   clearTimeout(timeout);
-                  const otp = reply.slice(4);
-                  log("otp", `Código recebido: ${otp}`);
-                  resolve(otp);
+                  resolve(reply.slice(4));
                   return;
                 }
               }
@@ -239,7 +202,7 @@ async function runJob(jobInfo) {
 
   // Verificar AdsPower antes de iniciar
   try {
-    await contarPerfis();
+    await checkAlive();
   } catch (err) {
     log("adspower_offline", `AdsPower não responde: ${err.message.slice(0, 80)}`);
     logFile(`Job ${jobId.slice(0, 8)} adiado — AdsPower offline`);
@@ -250,6 +213,7 @@ async function runJob(jobInfo) {
   try {
     await novaConta({
       jobId,
+      adsProfileId,
       input: {
         proxy: input.proxies?.[0] ?? null,
         portalLink: input.portalLink,
@@ -282,15 +246,12 @@ async function runJob(jobInfo) {
 async function tick() {
   await syncMedias();
 
-  let count = 0;
+  // Verificar se AdsPower está online
   try {
-    count = await contarPerfis();
+    await checkAlive();
   } catch (err) {
     logFile(`AdsPower offline (${err.message.slice(0, 80)}) — sem pegar jobs`);
     throw err;
-  }
-  if (count >= MAX_SLOTS) {
-    return;
   }
 
   if (running.size >= maxLigadas) return;
@@ -300,17 +261,17 @@ async function tick() {
   if (now - lastSubmitAt < cooldown) return;
 
   const jobs = await fetchJobs();
-  logFile(`tick: perfis=${count}, running=${running.size}, jobs=${jobs.length}`);
+  logFile(`tick: running=${running.size}, jobs=${jobs.length}`);
   if (!jobs.length) return;
 
   const job = jobs[0];
-  logFile(`Pegando job ${job.jobId.slice(0, 8)} (perfil ${job.perfilId.slice(0, 8)})`);
+  logFile(`Pegando job ${job.jobId.slice(0, 8)} (perfil ${job.perfilId.slice(0, 8)}, ads=${job.adsProfileId})`);
   lastSubmitAt = Date.now();
   running.set(job.jobId, runJob(job));
 }
 
 async function main() {
-  console.log(`[supervisor] Agente AdsPower v1.0.0`);
+  console.log(`[supervisor] Agente AdsPower v2.0.0`);
   console.log(`[supervisor] SaaS: ${SAAS_URL}`);
   console.log(`[supervisor] Story: ${MEDIA_STORY}`);
   console.log(`[supervisor] Perfil: ${MEDIA_PERFIL}`);

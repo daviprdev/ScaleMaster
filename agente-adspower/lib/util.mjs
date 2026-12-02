@@ -67,17 +67,3 @@ export function sleep(ms) {
 export function randomDelay(min, max) {
   return sleep(randomInt(min, max + 1));
 }
-
-export function iphoneFingerprint(proxy) {
-  return {
-    os: "ios",
-    device: "mobile",
-    ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1",
-    screen_width: 393,
-    screen_height: 852,
-    device_pixel_ratio: 3,
-    touch: true,
-    timezone: "America/Sao_Paulo",
-    language: ["pt-BR", "pt"],
-  };
-}

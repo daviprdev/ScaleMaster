@@ -1,6 +1,10 @@
 /**
  * Cliente da API local do AdsPower (http://127.0.0.1:50325).
- * Sem dependências externas: usa fetch nativo do Node 18+.
+ *
+ * Padrões vindos do projeto de referência:
+ * - Throttle global serializado (1.1s entre qualquer request)
+ * - API key como query param (?api_key=...)
+ * - Retry separado para erros transientes (ECONNRESET, timeout)
  */
 const BASE = "http://127.0.0.1:50325";
 
@@ -11,25 +15,58 @@ export function setApiKey(key) {
   console.log(`[api] API key configurada (${key ? key.slice(0, 8) + "..." : "VAZIA"})`);
 }
 
-function authHeaders() {
-  const h = {};
-  if (_apiKey) h["Authorization"] = `Bearer ${_apiKey}`;
-  return h;
+// --- Throttle global serializado ---
+const RATE_LIMIT_MS = 1100;
+let _rlChain = Promise.resolve();
+let _rlLastAt = 0;
+
+function _throttleGlobal() {
+  const run = _rlChain.then(async () => {
+    const since = Date.now() - _rlLastAt;
+    if (since < RATE_LIMIT_MS) await new Promise((r) => setTimeout(r, RATE_LIMIT_MS - since));
+    _rlLastAt = Date.now();
+  });
+  _rlChain = run.catch(() => {});
+  return run;
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function call(path, params = {}) {
+function isTransient(err) {
+  const msg = err.message || "";
+  return /ECONNRESET|ECONNREFUSED|ETIMEDOUT|fetch failed|socket hang up/i.test(msg);
+}
+
+function buildUrl(path, params = {}) {
   const url = new URL(path, BASE);
+  if (_apiKey) url.searchParams.set("api_key", _apiKey);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
+  return url;
+}
+
+async function call(path, params = {}) {
+  await _throttleGlobal();
+  const url = buildUrl(path, params);
+
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(url, { headers: authHeaders() });
-    const json = await res.json();
+    let res, json;
+    try {
+      res = await fetch(url);
+      json = await res.json();
+    } catch (err) {
+      if (isTransient(err) && attempt < 2) {
+        await wait(2000 * (attempt + 1));
+        await _throttleGlobal();
+        continue;
+      }
+      throw err;
+    }
     if (json.code === 0) return json.data;
     if (json.msg?.includes("Too many request") && attempt < 2) {
-      await wait(3000 * (attempt + 1));
+      await wait(2000 * (attempt + 1));
+      await _throttleGlobal();
       continue;
     }
     throw new Error(`AdsPower ${path}: ${json.msg ?? JSON.stringify(json)}`);
@@ -37,41 +74,34 @@ async function call(path, params = {}) {
 }
 
 async function callPost(path, body = {}) {
+  await _throttleGlobal();
+  const url = buildUrl(path);
+
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(`${BASE}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify(body),
-    });
-    const json = await res.json();
+    let res, json;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      json = await res.json();
+    } catch (err) {
+      if (isTransient(err) && attempt < 2) {
+        await wait(2000 * (attempt + 1));
+        await _throttleGlobal();
+        continue;
+      }
+      throw err;
+    }
     if (json.code === 0) return json.data;
     if (json.msg?.includes("Too many request") && attempt < 2) {
-      await wait(3000 * (attempt + 1));
+      await wait(2000 * (attempt + 1));
+      await _throttleGlobal();
       continue;
     }
     throw new Error(`AdsPower POST ${path}: ${json.msg ?? JSON.stringify(json)}`);
   }
-}
-
-export async function criarPerfil({ name, proxy, fingerprint }) {
-  const hasProxy = proxy && proxy.host && proxy.port;
-  return callPost("/api/v1/user/create", {
-    name,
-    group_id: "0",
-    fingerprint_config: {
-      ...fingerprint,
-    },
-    user_proxy_config: hasProxy
-      ? {
-          proxy_soft: "other",
-          proxy_type: "http",
-          proxy_host: proxy.host,
-          proxy_port: String(proxy.port),
-          proxy_user: proxy.user || "",
-          proxy_password: proxy.pass || "",
-        }
-      : { proxy_soft: "no_proxy" },
-  });
 }
 
 export async function abrirPerfil(userId) {
@@ -82,15 +112,18 @@ export async function fecharPerfil(userId) {
   return call("/api/v1/browser/stop", { user_id: userId });
 }
 
-export async function apagarPerfil(userId) {
-  return callPost("/api/v1/user/delete", { user_ids: [userId] });
-}
-
 export async function listarPerfis(page = 1, pageSize = 100) {
   return call("/api/v1/user/list", { page, page_size: pageSize });
 }
 
-export async function contarPerfis() {
-  const data = await listarPerfis(1, 1);
-  return data?.page_count ?? 0;
+export async function statusPerfil(userId) {
+  return call("/api/v1/browser/active", { user_id: userId });
+}
+
+export async function atualizarRemark(userId, remark) {
+  return callPost("/api/v1/user/update", { user_id: userId, remark });
+}
+
+export async function checkAlive() {
+  return call("/api/v1/user/list", { page: 1, page_size: 1 });
 }
