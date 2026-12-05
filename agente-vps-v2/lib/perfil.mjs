@@ -16,7 +16,7 @@ const VP_POOL = [
   { width: 1280, height: 720 },
 ];
 
-function gerarFingerprint() {
+export function gerarFingerprint() {
   const vp = VP_POOL[randomInt(VP_POOL.length)];
   const cores = [4, 8][randomInt(2)];
   const ram = [4, 8, 16][randomInt(3)];
@@ -38,7 +38,7 @@ export async function carregarFingerprint(conta) {
   try {
     return JSON.parse(await readFile(fp_path, "utf-8"));
   } catch {
-    return gerarFingerprint();
+    return null;
   }
 }
 

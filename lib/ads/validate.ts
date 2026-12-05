@@ -1,11 +1,9 @@
 export interface LoteValidated {
-  quantidade: number;
   adsProfileIds: string[];
   proxy: ParsedProxy | null;
   portalLink: string;
   linkSaas: string;
   linkSuite: string;
-  linkSticker: string | null;
   legendaSticker: string | null;
   nomeDestaque: string | null;
   bio: string | null;
@@ -34,14 +32,11 @@ export function validateLote(body: Record<string, unknown>): { error: string } |
     .map((s: string) => s.trim())
     .filter(Boolean);
 
-  const rawQtd = typeof body.quantidade === "number" ? body.quantidade : 0;
-
-  if (adsProfileIds.length === 0 && rawQtd <= 0) {
-    return { error: "Informe a quantidade de contas ou pelo menos um ID de perfil." };
+  if (adsProfileIds.length === 0) {
+    return { error: "Informe pelo menos um ID de perfil do AdsPower." };
   }
-  const quantidade = adsProfileIds.length > 0 ? adsProfileIds.length : rawQtd;
-  if (quantidade > 50) {
-    return { error: "Máximo 50 contas por lote." };
+  if (adsProfileIds.length > 20) {
+    return { error: "Máximo 20 perfis por lote." };
   }
 
   let proxy: ParsedProxy | null = null;
@@ -64,11 +59,8 @@ export function validateLote(body: Record<string, unknown>): { error: string } |
 
   if (!isUrl(portalLink)) return { error: "Portal link inválido." };
   if (!isUrl(linkSaas)) return { error: "Link SaaS inválido." };
-  if (linkSuite && !isUrl(linkSuite)) return { error: "Link Suite inválido." };
+  if (!isUrl(linkSuite)) return { error: "Link Suite inválido." };
 
-  const linkSticker = typeof body.linkSticker === "string" && body.linkSticker.trim()
-    ? body.linkSticker.trim()
-    : null;
   const legendaSticker = typeof body.legendaSticker === "string" && body.legendaSticker.trim()
     ? body.legendaSticker.trim()
     : null;
@@ -78,6 +70,6 @@ export function validateLote(body: Record<string, unknown>): { error: string } |
   const bio = typeof body.bio === "string" && body.bio.trim() ? body.bio.trim() : null;
 
   return {
-    value: { quantidade, adsProfileIds, proxy, portalLink, linkSaas, linkSuite, linkSticker, legendaSticker, nomeDestaque, bio },
+    value: { adsProfileIds, proxy, portalLink, linkSaas, linkSuite, legendaSticker, nomeDestaque, bio },
   };
 }

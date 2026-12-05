@@ -7,13 +7,11 @@ import { join, resolve } from "path";
 import { chromium } from "patchright";
 import { criarConta } from "./criar-conta.mjs";
 import { montarConta } from "./montar-conta.mjs";
-import { gerarFingerprint, carregarFingerprint, salvarFingerprint, perfilDir, gridPosition } from "../lib/perfil.mjs";
+import { gerarFingerprint, carregarFingerprint, salvarFingerprint, perfilDir } from "../lib/perfil.mjs";
 import { gerarScriptFingerprint } from "../lib/fingerprint.mjs";
-import { proxyDoPool, derivarSessao, verificarIpNoBrowser } from "../lib/proxy.mjs";
+import { proxyDoPool, verificarIpNoBrowser } from "../lib/proxy.mjs";
 import { updateStatus, enviarDadosConta } from "../lib/sync.mjs";
 import { ts } from "../lib/util.mjs";
-
-const NAV_TIMEOUT = 60000;
 
 function mapErro(err) {
   const msg = err.message || "";
@@ -26,6 +24,8 @@ function mapErro(err) {
   if (/net::|ERR_|ECONNREFUSED|ETIMEDOUT/.test(msg)) return { status: "fila", motivo: "rede" };
   return { status: "caida", motivo: msg.slice(0, 80) };
 }
+
+let slotCounter = 0;
 
 export async function novaConta({
   jobId, perfilId, input, config, semaforo, log,
@@ -46,14 +46,13 @@ export async function novaConta({
     story: mediaStory ? resolve(mediaStory) : null,
   };
 
-  let fp = carregarFingerprint(perfilId);
+  let fp = await carregarFingerprint(perfilId);
   if (!fp) {
     fp = gerarFingerprint();
-    salvarFingerprint(perfilId, fp);
+    await salvarFingerprint(perfilId, fp);
   }
 
   const proxy = proxyDoPool(proxyPool, perfilId);
-  const sessao = await derivarSessao(perfilId);
   const proxyOpt = proxy
     ? {
         server: `${proxy.protocol || "http"}://${proxy.host}:${proxy.port}`,
@@ -62,7 +61,11 @@ export async function novaConta({
       }
     : undefined;
 
-  const grid = gridPosition(perfilId);
+  const slot = slotCounter++;
+  const col = slot % 3;
+  const row = Math.floor(slot / 3);
+  const grid = { x: col * 520, y: row * 420 };
+
   const fpScript = gerarScriptFingerprint(fp);
 
   const release = await semaforo.acquire();
@@ -70,7 +73,7 @@ export async function novaConta({
   let dados = null;
 
   try {
-    log("launch", `Perfil ${perfilId} | proxy ${proxy?.host || "sem"} | sessão ${sessao.slice(0, 8)}`);
+    log("launch", `Perfil ${perfilId.slice(0, 8)} | proxy ${proxy?.host || "sem"} | sessão ${proxy?.sessao?.slice(0, 8) || "—"}`);
     await updateStatus(saasUrl, token, perfilId, "criando");
 
     const launchArgs = [
@@ -85,21 +88,19 @@ export async function novaConta({
     context = await chromium.launchPersistentContext(profileDir, {
       headless: headless !== false,
       args: launchArgs,
-      viewport: { width: fp.screen.width, height: fp.screen.height },
+      viewport: { width: fp.viewport.width, height: fp.viewport.height },
       locale: "pt-BR",
       timezoneId: "America/Sao_Paulo",
       proxy: proxyOpt,
       ignoreHTTPSErrors: true,
     });
 
-    // Injetar fingerprint antes de qualquer navegação
     await context.addInitScript(fpScript);
 
     const page = context.pages()[0] || await context.newPage();
 
-    // Verificar IP
-    const ipOk = await verificarIpNoBrowser(page);
-    if (!ipOk) {
+    const ipCheck = await verificarIpNoBrowser(page, log);
+    if (!ipCheck.ok) {
       log("ip_falha", "Não conseguiu verificar IP — continuando mesmo assim");
     }
 
@@ -128,6 +129,8 @@ export async function novaConta({
     const finalStatus = montagem.oauthOk ? "conectada" : "convite";
     await updateStatus(saasUrl, token, perfilId, finalStatus, null, dados.username);
 
+    const proxyStr = proxy ? `${proxy.host}:${proxy.port}:${proxy.user || ""}:${proxy.pass || ""}` : null;
+
     await enviarDadosConta(saasUrl, token, perfilId, {
       username: dados.username,
       password: dados.password,
@@ -135,8 +138,8 @@ export async function novaConta({
       totpSecret: dados.totpSecret,
       birthday: dados.birthday,
       nome: dados.nome,
-      proxy: proxy ? `${proxy.host}:${proxy.port}:${proxy.user}:${proxy.pass}` : null,
-      sessaoProxy: sessao,
+      proxy: proxyStr,
+      sessaoProxy: proxy?.sessao || null,
       fingerprint: fp,
       cookies: cookies.length > 0 ? JSON.stringify(cookies) : null,
       criadoEm: ts(),
@@ -152,6 +155,7 @@ export async function novaConta({
     return { ok: false, error: err.message, ...mapped };
 
   } finally {
+    slotCounter = Math.max(0, slotCounter - 1);
     if (context) {
       try { await context.close(); } catch {}
     }

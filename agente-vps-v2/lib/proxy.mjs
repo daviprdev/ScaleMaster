@@ -19,45 +19,49 @@ export function paisConfig(codigo) {
   return PAISES[codigo?.toUpperCase()] || PAISES.BR;
 }
 
-export function derivarSessao(conta, proxyUrl) {
-  const hash = createHash("sha256").update(conta).digest("hex").slice(0, 16);
-  const url = new URL(proxyUrl);
-  if (url.username) {
-    url.username = `${url.username}-session-${hash}`;
-  }
-  return url.toString();
+export function derivarSessaoHash(conta) {
+  return createHash("sha256").update(conta).digest("hex").slice(0, 16);
 }
 
 export function parseProxy(proxyUrl) {
   const url = new URL(proxyUrl);
   return {
-    server: `${url.protocol}//${url.hostname}:${url.port}`,
-    username: url.username || undefined,
-    password: url.password || undefined,
+    protocol: url.protocol.replace(":", ""),
+    host: url.hostname,
+    port: url.port,
+    user: decodeURIComponent(url.username) || undefined,
+    pass: decodeURIComponent(url.password) || undefined,
   };
-}
-
-export async function verificarIpNoBrowser(page, ipEsperado, log) {
-  await page.goto("https://ipinfo.io/json", { waitUntil: "domcontentloaded", timeout: 30000 });
-  await sleep(500);
-  const data = await page.evaluate(() => {
-    try { return JSON.parse(document.body.innerText); } catch { return {}; }
-  });
-  if (!data.ip) {
-    log("proxy_check", "Não conseguiu ler IP no browser");
-    return { ok: false, ip: null, country: null };
-  }
-  if (ipEsperado && data.ip !== ipEsperado) {
-    log("proxy_divergente", `Browser IP ${data.ip} ≠ esperado ${ipEsperado}`);
-    return { ok: false, ip: data.ip, country: data.country };
-  }
-  log("proxy_ok", `IP: ${data.ip}, País: ${data.country}`);
-  return { ok: true, ip: data.ip, country: data.country };
 }
 
 export function proxyDoPool(pool, conta) {
   if (!pool?.length) return null;
   const hash = createHash("sha256").update(conta).digest();
   const idx = hash.readUInt32BE(0) % pool.length;
-  return derivarSessao(conta, pool[idx]);
+  const parsed = parseProxy(pool[idx]);
+  const sessaoSuffix = derivarSessaoHash(conta);
+  if (parsed.user) {
+    parsed.user = `${parsed.user}-session-${sessaoSuffix}`;
+  }
+  parsed.sessao = sessaoSuffix;
+  return parsed;
+}
+
+export async function verificarIpNoBrowser(page, log) {
+  try {
+    await page.goto("https://ipinfo.io/json", { waitUntil: "domcontentloaded", timeout: 30000 });
+    await sleep(500);
+    const data = await page.evaluate(() => {
+      try { return JSON.parse(document.body.innerText); } catch { return {}; }
+    });
+    if (!data.ip) {
+      if (log) log("proxy_check", "Não conseguiu ler IP no browser");
+      return { ok: false, ip: null, country: null };
+    }
+    if (log) log("proxy_ok", `IP: ${data.ip}, País: ${data.country}`);
+    return { ok: true, ip: data.ip, country: data.country };
+  } catch (err) {
+    if (log) log("proxy_check", `Erro: ${err.message?.slice(0, 60)}`);
+    return { ok: false, ip: null, country: null };
+  }
 }
