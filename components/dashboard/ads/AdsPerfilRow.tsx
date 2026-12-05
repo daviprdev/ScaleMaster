@@ -79,8 +79,12 @@ export function AdsPerfilRow({ perfil, onContinue, onSubmitOtp, onRemove }: Prop
       isAlert && "bg-[var(--danger-soft)]"
     )}>
       {/* Avatar/icon */}
-      <div className="w-8 h-8 rounded-full bg-surface-hover flex items-center justify-center flex-shrink-0">
-        <User size={14} className="text-ink-3" />
+      <div className="w-8 h-8 rounded-full bg-surface-hover flex items-center justify-center flex-shrink-0 overflow-hidden">
+        {perfil.midiaPerfilUrl ? (
+          <img src={perfil.midiaPerfilUrl} alt="" className="w-full h-full object-cover" />
+        ) : (
+          <User size={14} className="text-ink-3" />
+        )}
       </div>
 
       {/* Perfil ID */}

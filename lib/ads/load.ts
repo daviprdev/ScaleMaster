@@ -66,6 +66,10 @@ interface PerfilRow {
   status: string;
   motivo: string | null;
   criado_em: string;
+  midia_perfil: { public_url: string } | null;
+  midia_story: { public_url: string } | null;
+  texto_bio: { texto: string } | null;
+  texto_legenda: { texto: string } | null;
 }
 
 interface JobRow {
@@ -140,12 +144,12 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
   if (loteIds.length > 0) {
     const { data: pRows, error: pErr } = await admin
       .from("ads_perfis")
-      .select("id, job_id, lote_id, perfil_id, ads_profile_id, username, status, motivo, criado_em")
+      .select("id, job_id, lote_id, perfil_id, ads_profile_id, username, status, motivo, criado_em, midia_perfil:ads_midias!midia_perfil_id(public_url), midia_story:ads_midias!midia_story_id(public_url), texto_bio:ads_textos!texto_bio_id(texto), texto_legenda:ads_textos!texto_legenda_id(texto)")
       .in("lote_id", loteIds)
       .order("criado_em", { ascending: true });
 
     if (pErr && !isMissingSchemaError(pErr)) throw pErr;
-    perfilRows = (pRows ?? []) as PerfilRow[];
+    perfilRows = (pRows ?? []) as unknown as PerfilRow[];
 
     const jobIds = perfilRows.map((p) => p.job_id);
     if (jobIds.length > 0) {
@@ -180,6 +184,10 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
           steps: Array.isArray(job?.steps) ? (job.steps as unknown[]) : [],
           jobStatus: job?.status ?? "queued",
           jobKind: job?.kind ?? "ads-conta",
+          midiaPerfilUrl: p.midia_perfil?.public_url ?? null,
+          midiaStoryUrl: p.midia_story?.public_url ?? null,
+          textoBio: p.texto_bio?.texto ?? null,
+          textoLegenda: p.texto_legenda?.texto ?? null,
         };
 
         contadores.total++;

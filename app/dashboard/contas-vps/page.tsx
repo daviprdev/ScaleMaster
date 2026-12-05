@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import type { AdsResponse, AdsContadores } from "@/lib/ads/types";
 import { VpsLoteDialog } from "@/components/dashboard/vps/VpsLoteDialog";
 import { ProgressoContasCard } from "@/components/dashboard/vps/ProgressoContasCard";
+import { PoolSection } from "@/components/dashboard/vps/PoolSection";
 import { AdsPerfilRow } from "@/components/dashboard/ads/AdsPerfilRow";
 
 const EMPTY_CONTADORES: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 };
@@ -219,6 +220,9 @@ export default function ContasVpsPage() {
         )}
       </div>
 
+      {/* Pool de mídias e textos */}
+      <PoolSection />
+
       {/* Card de progresso */}
       <ProgressoContasCard contadores={contadores} temLoteAtivo={temLoteAtivo} />
 
@@ -310,8 +314,6 @@ export default function ContasVpsPage() {
       {loteOpen && agent && (
         <VpsLoteDialog
           agentId={agent.id}
-          mediaStory={agent.media.story.length}
-          mediaPerfil={agent.media.perfil.length}
           onClose={() => setLoteOpen(false)}
           onCreated={() => { setLoteOpen(false); fetchData(); }}
         />

@@ -23,6 +23,33 @@ export interface AdsPerfil {
   steps: unknown[];
   jobStatus: string;
   jobKind: string;
+  midiaPerfilUrl: string | null;
+  midiaStoryUrl: string | null;
+  textoBio: string | null;
+  textoLegenda: string | null;
+}
+
+export interface AdsPoolContagem {
+  perfil: { livre: number; usada: number };
+  story: { livre: number; usada: number };
+  bio: { livre: number; usada: number };
+  legenda: { livre: number; usada: number };
+}
+
+export interface AdsMidia {
+  id: string;
+  tipo: "perfil" | "story";
+  public_url: string;
+  estado: "livre" | "usada";
+  criado_em: string;
+}
+
+export interface AdsTexto {
+  id: string;
+  tipo: "bio" | "legenda";
+  texto: string;
+  estado: "livre" | "usada";
+  criado_em: string;
 }
 
 export interface AdsLote {

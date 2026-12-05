@@ -402,6 +402,149 @@ describe("convite operador fallback", () => {
 
 // ━━ parseProxy ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+// ━━ Pool: shuffle sem repetição ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+describe("pool: distribuição sem repetição", () => {
+  it("shuffle+slice nunca repete IDs dentro de um lote", () => {
+    const pool = Array.from({ length: 20 }, (_, i) => ({ id: `m-${i}`, public_url: `https://cdn.test/${i}.jpg` }));
+    const quantidade = 10;
+    const selected = shuffle(pool).slice(0, quantidade);
+    const ids = selected.map((s) => s.id);
+    expect(new Set(ids).size).toBe(quantidade);
+  });
+
+  it("dois lotes consecutivos podem ter combinações diferentes", () => {
+    const pool = Array.from({ length: 50 }, (_, i) => ({ id: `m-${i}` }));
+    const a = shuffle(pool).slice(0, 10).map((m) => m.id);
+    const b = shuffle(pool).slice(0, 10).map((m) => m.id);
+    // Muito improvável que sejam idênticas (1 em 10^13)
+    // mas o teste valida a mecânica, não a aleatoriedade estatística
+    expect(a.length).toBe(10);
+    expect(b.length).toBe(10);
+    expect(new Set(a).size).toBe(10);
+    expect(new Set(b).size).toBe(10);
+  });
+});
+
+describe("pool: bloqueio por estoque insuficiente", () => {
+  function checkStock(contagem: Record<string, { livre: number }>, quantidade: number) {
+    const faltam: string[] = [];
+    if (contagem.perfil.livre < quantidade) faltam.push(`${quantidade - contagem.perfil.livre} fotos de perfil`);
+    if (contagem.story.livre < quantidade) faltam.push(`${quantidade - contagem.story.livre} fotos de story`);
+    if (contagem.bio.livre < quantidade) faltam.push(`${quantidade - contagem.bio.livre} bios`);
+    if (contagem.legenda.livre < quantidade) faltam.push(`${quantidade - contagem.legenda.livre} legendas`);
+    return faltam;
+  }
+
+  it("retorna lista vazia quando estoque é suficiente", () => {
+    const contagem = { perfil: { livre: 10 }, story: { livre: 10 }, bio: { livre: 10 }, legenda: { livre: 10 } };
+    expect(checkStock(contagem, 5)).toEqual([]);
+  });
+
+  it("lista todos os tipos faltantes", () => {
+    const contagem = { perfil: { livre: 2 }, story: { livre: 0 }, bio: { livre: 5 }, legenda: { livre: 3 } };
+    const faltam = checkStock(contagem, 5);
+    expect(faltam).toContain("3 fotos de perfil");
+    expect(faltam).toContain("5 fotos de story");
+    expect(faltam).toContain("2 legendas");
+    expect(faltam).not.toContain("bios");
+  });
+
+  it("bloqueia quando qualquer tipo falta", () => {
+    const contagem = { perfil: { livre: 10 }, story: { livre: 10 }, bio: { livre: 4 }, legenda: { livre: 10 } };
+    const faltam = checkStock(contagem, 5);
+    expect(faltam.length).toBe(1);
+    expect(faltam[0]).toBe("1 bios");
+  });
+});
+
+describe("pool: marcação de usado", () => {
+  it("itens selecionados são marcados como usados", () => {
+    const pool = Array.from({ length: 10 }, (_, i) => ({ id: `m-${i}`, estado: "livre" as "livre" | "usada" }));
+    const selected = shuffle(pool).slice(0, 3);
+    const selectedIds = new Set(selected.map((s) => s.id));
+    for (const item of pool) {
+      if (selectedIds.has(item.id)) item.estado = "usada";
+    }
+    const usadas = pool.filter((m) => m.estado === "usada");
+    const livres = pool.filter((m) => m.estado === "livre");
+    expect(usadas.length).toBe(3);
+    expect(livres.length).toBe(7);
+  });
+});
+
+// ━━ ALVO_ERRADO: hostname OAuth vs sticker ━━━━━━━━━━━━━━━━━━━
+
+describe("ALVO_ERRADO", () => {
+  function checkAlvo(linkOAuth: string, linkSticker: string): string | null {
+    if (!linkOAuth || !linkSticker) return null;
+    if (linkOAuth === linkSticker) return null;
+    const oauthHost = new URL(linkOAuth).hostname;
+    const stickerHost = new URL(linkSticker).hostname;
+    if (oauthHost !== stickerHost) return `ALVO_ERRADO: OAuth aponta para ${oauthHost} mas sticker para ${stickerHost}`;
+    return null;
+  }
+
+  it("retorna null quando ambos são do mesmo domínio", () => {
+    expect(checkAlvo("https://scalemaster.tech/add/abc", "https://scalemaster.tech/add/xyz")).toBeNull();
+  });
+
+  it("retorna null quando linkOAuth está vazio", () => {
+    expect(checkAlvo("", "https://scalemaster.tech/add/abc")).toBeNull();
+  });
+
+  it("detecta domínio divergente", () => {
+    const err = checkAlvo("https://outro.site/add/abc", "https://scalemaster.tech/add/xyz");
+    expect(err).toContain("ALVO_ERRADO");
+    expect(err).toContain("outro.site");
+    expect(err).toContain("scalemaster.tech");
+  });
+
+  it("mesmo host mas caminhos diferentes passa", () => {
+    expect(checkAlvo("https://app.example.com/a", "https://app.example.com/b")).toBeNull();
+  });
+});
+
+// ━━ Code point counting ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("contagem por code point", () => {
+  it("conta caracteres ASCII normais", () => {
+    expect([..."Hello"].length).toBe(5);
+  });
+
+  it("conta acentos corretamente com spread", () => {
+    const bio = "Olá, café!";
+    expect([...bio].length).toBe(10);
+  });
+
+  it("conta emoji como um code point", () => {
+    const bio = "Scale Master 🚀";
+    const codePoints = [...bio].length;
+    expect(codePoints).toBe(14);
+  });
+
+  it("conta emoji composto (flag) como múltiplos code points", () => {
+    const bio = "🇧🇷";
+    const codePoints = [...bio].length;
+    expect(codePoints).toBe(2);
+  });
+
+  it("conta string com acentos e emoji misturados", () => {
+    const bio = "João 🎉 café";
+    const codePoints = [...bio].length;
+    expect(codePoints).toBe(11);
+  });
+});
+
 describe("parseProxy", () => {
   function parseProxy(url: string) {
     const u = new URL(url.trim());
