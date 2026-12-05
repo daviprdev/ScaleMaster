@@ -129,6 +129,10 @@ export async function atualizarRemark(userId, remark) {
   return callPost("/api/v1/user/update", { user_id: userId, remark });
 }
 
+export async function apagarPerfil(userId) {
+  return callPost("/api/v1/user/delete", { user_ids: [userId] });
+}
+
 export async function checkAlive() {
   return call("/api/v1/user/list", { page: 1, page_size: 1 });
 }

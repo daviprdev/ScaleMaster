@@ -57,6 +57,17 @@ if (config.adsApiKey) {
   logFile("AVISO: adsApiKey não encontrada no config.json — AdsPower pode rejeitar chamadas");
 }
 
+// Guardar IP público do PC para a verificação de proxy
+try {
+  const ipRes = await fetch("https://ipinfo.io/json");
+  const ipData = await ipRes.json();
+  globalThis.__myPublicIp = ipData.ip || "";
+  logFile(`IP público do PC: ${globalThis.__myPublicIp}`);
+} catch (err) {
+  globalThis.__myPublicIp = "";
+  logFile(`Não conseguiu detectar IP público: ${err.message}`);
+}
+
 logFile(`Agente AdsPower v2.0.0`);
 logFile(`token: ${TOKEN ? TOKEN.slice(0, 8) + "..." : "VAZIO"}`);
 logFile(`SaaS: ${SAAS_URL}`);
@@ -231,8 +242,10 @@ async function runJob(jobInfo) {
       input: {
         proxy: input.proxies?.[0] ?? null,
         portalLink: input.portalLink,
+        codigoResgate: input.codigoResgate,
         linkSaas: input.linkSaas,
         linkSuite: input.linkSuite,
+        linkSticker: input.linkSticker,
         legendaSticker: input.legendaSticker,
         nomeDestaque: input.nomeDestaque,
         bio: input.bio,

@@ -1,24 +1,16 @@
 /**
  * Fluxo completo: criar conta no Instagram pelo AdsPower.
  *
- * Suporta dois formatos de signup:
- * - Clássico: todos os campos numa tela (fullName, emailOrPhone, username, password)
- * - Conta Meta: multi-etapas (um campo por tela), começa com "Número de celular ou email"
- *
- * Regras:
- * - Nada de puppeteer.launch. Só puppeteer.connect no ws.puppeteer.
- * - Upload por setInputFiles em input[type=file].
- * - Captcha = caida + CAPTCHA. Sem espera, sem retry.
- * - Convite = pausa. Timeout 15 min.
- * - Perfil NÃO é apagado (pré-criado pelo usuário).
+ * Ordem: senha → nascimento → nome completo → usuário.
+ * Email vem do portal automaticamente. OTP por polling 1.5s / 180s.
  */
 import puppeteer from "puppeteer-core";
 import { readdir, writeFile, mkdir } from "fs/promises";
 import { join } from "path";
-import { abrirPerfil, fecharPerfil, atualizarRemark } from "../lib/api.mjs";
+import { abrirPerfil, fecharPerfil, apagarPerfil, atualizarRemark } from "../lib/api.mjs";
 import {
-  humanType, safeType, clickCenter, enableFocusEmulation,
-  dismissCookieConsent, waitForSpa,
+  humanType, digitar, clickCenter, clickText, clickTextOrThrow, waitText,
+  enableFocusEmulation, dismissCookieConsent, waitForSpa, safeType,
 } from "../lib/input.mjs";
 import {
   randomName, randomUsername, randomPassword, randomBirthday,
@@ -70,7 +62,6 @@ async function clickNextButton(page) {
       const found = els.find(e => rx.test((e.textContent || e.value || "").trim()));
       if (found) { found.click(); return (found.textContent || found.value || "").trim().slice(0, 40); }
     }
-    // fallback: maior botão submit/button visível
     const submit = els.filter(e => e.type === "submit" || e.tagName === "BUTTON");
     if (submit.length) {
       submit.sort((a, b) => {
@@ -92,25 +83,332 @@ async function checkCaptcha(page) {
   );
 }
 
-// ── fluxo principal ────────────────────────────────────────────
+async function checkPageError(page) {
+  return page.evaluate(() => {
+    const t = document.body?.innerText || "";
+    if (/username.*(?:isn.t available|já.*uso|taken|not available|indisponível)/i.test(t)) return "USERNAME_TAKEN";
+    if (/(?:isn.t available|já.*uso|taken|not available|indisponível).*username/i.test(t)) return "USERNAME_TAKEN";
+    if (/password.*(?:too easy|fraca|weak|short|simples|fácil)/i.test(t)) return "PASSWORD_WEAK";
+    if (/(?:too easy|fraca|weak|short|simples|fácil).*password/i.test(t)) return "PASSWORD_WEAK";
+    return null;
+  });
+}
+
+// ── detecção de selects de nascimento ──────────────────────────
+
+async function findBirthdaySelects(page) {
+  const monthSel = 'select[title*="Month"], select[title*="Mês"], select[title*="mês"], select[aria-label*="Month"], select[aria-label*="Mês"], select[aria-label*="mês"], select[name="month"]';
+  const daySel = 'select[title*="Day"], select[title*="Dia"], select[title*="dia"], select[aria-label*="Day"], select[aria-label*="Dia"], select[aria-label*="dia"], select[name="day"]';
+  const yearSel = 'select[title*="Year"], select[title*="Ano"], select[title*="ano"], select[aria-label*="Year"], select[aria-label*="Ano"], select[aria-label*="ano"], select[name="year"]';
+
+  const month = await page.$(monthSel);
+  const day = await page.$(daySel);
+  const year = await page.$(yearSel);
+  if (month && day && year) return { month, day, year };
+
+  const allSelects = await page.$$("select");
+  const visible = [];
+  for (const sel of allSelects) {
+    const isVis = await sel.evaluate(e => e.offsetParent !== null || e.offsetHeight > 0);
+    if (isVis) visible.push(sel);
+  }
+  if (visible.length >= 3) return { month: visible[0], day: visible[1], year: visible[2] };
+  return null;
+}
+
+// ── portal de email ───────────────────────────────────────────
+
+async function portalSetup(portalPage, codigoResgate, log) {
+  await sleep(2000);
+  if (codigoResgate) {
+    const codeInput = await portalPage.$('input[type="text"], input[name*="code"], input[placeholder*="code"], input[placeholder*="redeem"], input[placeholder*="Redeem"]');
+    if (codeInput) {
+      await digitar(portalPage, codeInput, codigoResgate);
+      log("portal_codigo", "Código de resgate preenchido");
+      await randomDelay(...D_SMALL);
+      const submitBtn = await portalPage.$('button[type="submit"], input[type="submit"]');
+      if (submitBtn) await submitBtn.click();
+      await sleep(2000);
+    }
+  }
+  if (await clickText(portalPage, /Continue to Inbox/i)) {
+    log("portal_inbox", "Continue to Inbox");
+    await sleep(2000);
+  }
+  if (await clickText(portalPage, /Start OTP session/i)) {
+    log("portal_otp_session", "Start OTP session");
+    await sleep(2000);
+  }
+}
+
+async function portalLerEmail(portalPage) {
+  return portalPage.evaluate(() => {
+    const body = document.body?.innerText || "";
+    const m = body.match(/YOUR EMAIL[:\s]*([^\s<]+@[^\s<]+)/i);
+    return m ? m[1].trim() : null;
+  });
+}
+
+async function portalLerOTP(portalPage) {
+  return portalPage.evaluate(() => {
+    const body = document.body?.innerText || "";
+    const m = body.match(/LATEST CODE \(OTP\)[:\s]*(\d{4,8})/i);
+    return m ? m[1] : null;
+  });
+}
+
+// ── fluxo de preenchimento ────────────────────────────────────
+
+function inputSelector(info) {
+  if (info.id) return `input#${info.id}`;
+  if (info.name) return `input[name="${info.name}"]`;
+  if (info.type === "password") return 'input[type="password"]';
+  if (info.ariaLabel) return `input[aria-label="${info.ariaLabel}"]`;
+  return null;
+}
+
+async function fillClassic(page, { full, username, password, birthday, email, log }) {
+  log("classic", "Preenchendo formulário clássico");
+
+  const emailEl = await page.$('input[name="emailOrPhone"]');
+  if (emailEl) {
+    await digitar(page, emailEl, email);
+    log("classic_email", email.slice(0, 25));
+    await randomDelay(...D_MICRO);
+  }
+
+  const passEl = await page.$('input[name="password"]');
+  if (passEl) {
+    await digitar(page, passEl, password);
+    log("classic_senha", "OK");
+    await randomDelay(...D_MICRO);
+  }
+
+  const fullEl = await page.$('input[name="fullName"]');
+  if (fullEl) {
+    await digitar(page, fullEl, full);
+    log("classic_nome", full);
+    await randomDelay(...D_MICRO);
+  }
+
+  const userEl = await page.$('input[name="username"]');
+  if (userEl) {
+    await digitar(page, userEl, username);
+    log("classic_usuario", username);
+    await randomDelay(...D_MICRO);
+  }
+
+  log("signup_submit", "Enviando formulário");
+  try { await clickCenter(page, 'button[type="submit"]'); } catch (err) { log("submit_falha", err.message); }
+  await randomDelay(...D_MED);
+
+  // Verificar erros de username/senha
+  for (let retry = 0; retry < 5; retry++) {
+    const err = await checkPageError(page);
+    if (!err) break;
+    if (err === "USERNAME_TAKEN") {
+      const { nome, sobrenome } = randomName();
+      const novoUser = randomUsername(nome, sobrenome);
+      log("classic_username_retry", `${username} em uso → ${novoUser}`);
+      if (userEl) await digitar(page, userEl, novoUser);
+      await randomDelay(...D_MICRO);
+      try { await clickCenter(page, 'button[type="submit"]'); } catch {}
+      await randomDelay(...D_MED);
+    } else if (err === "PASSWORD_WEAK") {
+      const novaSenha = randomPassword();
+      log("classic_senha_retry", "Senha fraca — regenerando");
+      if (passEl) await digitar(page, passEl, novaSenha);
+      await randomDelay(...D_MICRO);
+      try { await clickCenter(page, 'button[type="submit"]'); } catch {}
+      await randomDelay(...D_MED);
+    } else break;
+  }
+
+  // Tela de nascimento
+  await sleep(1500);
+  const bdSelects = await findBirthdaySelects(page);
+  if (bdSelects) {
+    log("birthday", `${birthday.day}/${birthday.month}/${birthday.year}`);
+    await bdSelects.month.select(String(birthday.month));
+    await sleep(200);
+    await bdSelects.day.select(String(birthday.day));
+    await sleep(200);
+    await bdSelects.year.select(String(birthday.year));
+    await randomDelay(...D_SMALL);
+    await clickNextButton(page);
+    await randomDelay(...D_MED);
+  }
+
+  return username;
+}
+
+async function fillMetaAccount(page, { full, username, password, birthday, email, log }) {
+  const filled = new Set();
+  const skippedIds = new Set();
+  let currentUsername = username;
+  let currentPassword = password;
+  let noNewCount = 0;
+
+  for (let screen = 0; screen < 15; screen++) {
+    let screenText;
+    try {
+      screenText = await page.evaluate(() => document.body.innerText.slice(0, 200));
+    } catch {
+      log("meta_frame", "Frame perdido — esperando 2s");
+      await sleep(2000);
+      try { screenText = await page.evaluate(() => document.body.innerText.slice(0, 200)); } catch { break; }
+    }
+    log("meta_tela", `[${screen}] ${screenText.slice(0, 100).replace(/\n/g, " ")}`);
+
+    if (await checkCaptcha(page)) throw new Error("CAPTCHA");
+
+    const otpField = await page.$('input[name="confirmationCode"], input[name="email_confirmation_code"], input[name="code"]');
+    if (otpField) { log("meta_done", "Tela de OTP alcançada"); break; }
+
+    // Tela de nascimento (selects)
+    if (!filled.has("birthday")) {
+      const bdSelects = await findBirthdaySelects(page);
+      if (bdSelects) {
+        log("birthday", `${birthday.day}/${birthday.month}/${birthday.year}`);
+        await bdSelects.month.select(String(birthday.month));
+        await sleep(200);
+        await bdSelects.day.select(String(birthday.day));
+        await sleep(200);
+        await bdSelects.year.select(String(birthday.year));
+        filled.add("birthday");
+        noNewCount = 0;
+        await randomDelay(...D_SMALL);
+        await clickNextButton(page);
+        await randomDelay(...D_MED);
+        continue;
+      }
+    }
+
+    const inputs = await getVisibleInputs(page);
+    if (!inputs.length) {
+      const btn = await clickNextButton(page);
+      if (!btn) break;
+      log("meta_avanco", `Sem inputs — clicou: ${btn}`);
+      await sleep(2000);
+      continue;
+    }
+
+    let didFill = false;
+    for (const info of inputs) {
+      const id = info.id || info.name || "";
+
+      if (id && skippedIds.has(id)) {
+        if (email && !filled.has("email")) {
+          const sel = inputSelector(info);
+          const el = sel ? await page.$(sel) : null;
+          if (el) {
+            log("meta_preencher", `email: ${email.slice(0, 25)} (${sel})`);
+            await digitar(page, el, email);
+            filled.add("email");
+            didFill = true;
+            await randomDelay(...D_MICRO);
+          }
+        }
+        continue;
+      }
+
+      const kind = classifyInput(info);
+
+      if (kind === "email" || (kind === "unknown" && skippedIds.size === 0)) {
+        if (id) skippedIds.add(id);
+        if (email && !filled.has("email")) {
+          const sel = inputSelector(info);
+          const el = sel ? await page.$(sel) : null;
+          if (el) {
+            log("meta_preencher", `email: ${email.slice(0, 25)} (${sel})`);
+            await digitar(page, el, email);
+            filled.add("email");
+            didFill = true;
+            await randomDelay(...D_MICRO);
+          }
+        } else {
+          log("meta_skip", `email/phone — ${id || "sem id"}`);
+        }
+        continue;
+      }
+
+      let fillValue, label;
+      if (kind === "password" && !filled.has("password")) {
+        fillValue = currentPassword; label = "password";
+      } else if (kind === "fullname" && !filled.has("fullname")) {
+        fillValue = full; label = "fullname";
+      } else if (kind === "username" && !filled.has("username")) {
+        fillValue = currentUsername; label = "username";
+      } else if (kind === "unknown") {
+        if (!filled.has("fullname")) { fillValue = full; label = "fullname"; }
+        else if (!filled.has("username")) { fillValue = currentUsername; label = "username"; }
+        else continue;
+      } else continue;
+
+      if (!fillValue) continue;
+      const sel = inputSelector(info);
+      if (!sel) continue;
+      const el = await page.$(sel);
+      if (!el) continue;
+
+      log("meta_preencher", `${label}: ${fillValue.slice(0, 25)} (${sel})`);
+      await digitar(page, el, fillValue);
+      filled.add(label);
+      didFill = true;
+      noNewCount = 0;
+      await randomDelay(...D_MICRO);
+    }
+
+    if (didFill) {
+      log("meta_submit", "Avançando");
+      await randomDelay(...D_SMALL);
+      const btn = await clickNextButton(page);
+      log("meta_submit", btn || "(nenhum botão)");
+      await sleep(2000);
+
+      const err = await checkPageError(page);
+      if (err === "USERNAME_TAKEN" && filled.has("username")) {
+        filled.delete("username");
+        const { nome, sobrenome } = randomName();
+        currentUsername = randomUsername(nome, sobrenome);
+        log("meta_username_retry", `em uso → ${currentUsername}`);
+      } else if (err === "PASSWORD_WEAK" && filled.has("password")) {
+        filled.delete("password");
+        currentPassword = randomPassword();
+        log("meta_senha_retry", "fraca — regenerando");
+      }
+    } else {
+      noNewCount++;
+      if (noNewCount >= 2) { log("meta_done", "Nada novo para preencher"); break; }
+      const btn = await clickNextButton(page);
+      if (btn) { log("meta_avanco", `Tentando avançar: ${btn}`); await sleep(2000); }
+      else break;
+    }
+  }
+
+  log("meta_campos", `Preenchidos: ${[...filled].join(", ")}`);
+  return currentUsername;
+}
+
+// ── fluxo principal ───────────────────────────────────────────
 
 export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDirs, log, onStatus, waitContinue, waitOtp }) {
-  const { proxy, portalLink, linkSaas, linkSuite, legendaSticker, nomeDestaque, bio } = input;
+  const { proxy, portalLink, codigoResgate, linkSaas, linkSuite, linkSticker, legendaSticker, nomeDestaque, bio } = input;
   let browser = null;
 
   const cleanup = async () => {
-    try { if (browser) await browser.close(); } catch {}
+    try { if (browser) browser.disconnect(); } catch {}
     browser = null;
     try { await fecharPerfil(adsProfileId); } catch {}
   };
 
   try {
-    // 1. Abrir perfil pré-criado
+    // 1. Abrir perfil
     log("abrir_perfil", `Abrindo perfil ${adsProfileId}`);
     onStatus("criando", null, adsProfileId);
     const launched = await abrirPerfil(adsProfileId);
     const wsUrl = launched.ws?.puppeteer;
-    if (!wsUrl) throw new Error("ws.puppeteer não retornado pelo AdsPower");
+    if (!wsUrl) throw new Error("ws.puppeteer não retornado");
 
     browser = await puppeteer.connect({ browserWSEndpoint: wsUrl, defaultViewport: null });
     const pages = await browser.pages();
@@ -118,13 +416,24 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     page.setDefaultNavigationTimeout(NAV_TIMEOUT);
     await enableFocusEmulation(page);
 
-    // 2. Verificar IP da proxy
-    if (proxy && proxy.host) {
-      log("verificar_proxy", `Esperado: ${proxy.host}`);
+    // 2. Proxy — verificar IP e país
+    if (proxy?.host) {
+      log("verificar_proxy", `Esperado: ${proxy.host} (${proxy.country || "?"})`);
       await page.goto("https://ipinfo.io/json", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
       await sleep(500);
       const ipData = await page.evaluate(() => { try { return JSON.parse(document.body.innerText); } catch { return {}; } });
-      if (ipData.ip !== proxy.host) { onStatus("caida", "PROXY_FORA"); await cleanup(); return; }
+      if (ipData.ip !== proxy.host) {
+        log("proxy_errada", `IP real ${ipData.ip} ≠ esperado ${proxy.host}`);
+        onStatus("caida", "PROXY_FORA"); await cleanup(); return;
+      }
+      if (proxy.country && ipData.country !== proxy.country) {
+        log("proxy_pais", `País ${ipData.country} ≠ esperado ${proxy.country}`);
+        onStatus("caida", "PROXY_PAIS"); await cleanup(); return;
+      }
+      if (typeof globalThis.__myPublicIp === "string" && ipData.ip === globalThis.__myPublicIp) {
+        log("proxy_proprio", `IP é o próprio PC: ${ipData.ip}`);
+        onStatus("caida", "PROXY_PROPRIO_IP"); await cleanup(); return;
+      }
       log("proxy_ok", `IP: ${ipData.ip}, País: ${ipData.country}`);
     } else {
       log("verificar_proxy", "Sem proxy — usando IP direto");
@@ -148,165 +457,188 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     await dismissCookieConsent(page);
     await sleep(2000);
 
+    // 5. Detectar tipo de formulário
+    const isClassic = await waitForSpa(page, () =>
+      !!document.querySelector('input[name="fullName"]') &&
+      !!document.querySelector('input[name="emailOrPhone"]')
+    , 8000);
+
+    try { await page.evaluate(() => true); } catch {
+      log("signup_frame", "Frame perdido — recarregando");
+      await page.goto("https://www.instagram.com/accounts/emailsignup/", { waitUntil: "load", timeout: NAV_TIMEOUT });
+      await dismissCookieConsent(page);
+      await sleep(2000);
+    }
+
+    // 6. Abrir portal em nova aba → obter email
+    log("portal", "Abrindo portal de e-mail em nova aba");
+    const portalPage = await browser.newPage();
+    await enableFocusEmulation(portalPage);
+    await portalPage.goto(portalLink, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
+    await portalSetup(portalPage, codigoResgate, log);
+
+    const portalEmail = await portalLerEmail(portalPage);
+    if (!portalEmail) {
+      log("portal_sem_email", "Não encontrou email no portal");
+      onStatus("caida", "PORTAL_SEM_EMAIL");
+      await cleanup();
+      return;
+    }
+    log("portal_email", portalEmail);
+
+    // Voltar para aba do IG
+    await page.bringToFront();
+
     // Gerar dados
     const { nome, sobrenome, full } = randomName();
     const username = randomUsername(nome, sobrenome);
     const password = randomPassword();
     const birthday = randomBirthday();
 
-    // 5. Detectar tipo de formulário e preencher (SEM email — humano preenche depois)
-    const isClassic = await waitForSpa(page, () =>
-      !!document.querySelector('input[name="fullName"]') &&
-      !!document.querySelector('input[name="emailOrPhone"]')
-    , 8000);
-
-    // Instagram SPA pode trocar o frame durante waitForSpa — verificar
-    try { await page.evaluate(() => true); } catch {
-      log("signup_frame", "Frame perdido — recarregando signup");
-      await page.goto("https://www.instagram.com/accounts/emailsignup/", {
-        waitUntil: "load", timeout: NAV_TIMEOUT,
-      });
-      await dismissCookieConsent(page);
-      await sleep(2000);
-    }
-
+    // 7. Preencher formulário
+    let finalUsername;
     if (isClassic) {
       log("signup_tipo", "Formulário clássico detectado");
-      await fillClassic(page, { full, username, password, birthday, log });
+      finalUsername = await fillClassic(page, { full, username, password, birthday, email: portalEmail, log });
     } else {
       log("signup_tipo", "Formulário Conta Meta — multi-etapas");
-      await fillMetaAccount(page, { full, username, password, birthday, log });
+      finalUsername = await fillMetaAccount(page, { full, username, password, birthday, email: portalEmail, log });
     }
 
-    // 6. Captcha?
+    // 8. Captcha pré-OTP
     if (await checkCaptcha(page)) {
       log("captcha", "Captcha detectado");
-      onStatus("caida", "CAPTCHA");
-      await cleanup();
-      return;
+      onStatus("caida", "CAPTCHA"); await cleanup(); return;
     }
 
-    // 7. Abrir portal de email em nova aba (humano vai copiar o email e OTP)
-    log("portal", "Abrindo portal de e-mail em nova aba");
-    const portalPage = await browser.newPage();
-    await enableFocusEmulation(portalPage);
-    await portalPage.goto(portalLink, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
+    // 9. OTP — polling do portal a cada 1.5s por 180s
+    log("otp_polling", "Aguardando OTP no portal");
+    await portalPage.bringToFront();
+    let otpCode = null;
+    const otpDeadline = Date.now() + 180_000;
+    while (Date.now() < otpDeadline) {
+      otpCode = await portalLerOTP(portalPage);
+      if (otpCode) break;
+      await sleep(1500);
+    }
+
+    if (!otpCode) {
+      log("otp_timeout", "OTP não chegou em 180s");
+      onStatus("caida", "OTP_TIMEOUT"); await cleanup(); return;
+    }
+    log("otp_codigo", otpCode);
+
     await page.bringToFront();
-
-    // 8. Pausar — ação humana necessária (preencher email + OTP manualmente)
-    log("aguardando_email", "Campos preenchidos, portal aberto — esperando ação humana");
-    try { browser.disconnect(); } catch {}
-    browser = null;
-    onStatus("aguardando_email", null, adsProfileId);
-
-    const emailContinued = await waitContinue(30 * 60 * 1000);
-    if (!emailContinued) {
-      log("email_timeout", "Timeout da ação humana (30 min)");
-      onStatus("caida", "EMAIL_TIMEOUT");
-      try { await fecharPerfil(adsProfileId); } catch {}
-      return;
+    const otpInput = await page.$('input[name="confirmationCode"], input[name="email_confirmation_code"], input[name="code"]');
+    if (otpInput) {
+      await digitar(page, otpInput, otpCode);
+      await randomDelay(...D_SMALL);
+      const btn = await clickNextButton(page);
+      log("otp_submit", btn || "submetido");
+      await randomDelay(...D_MED);
+    } else {
+      log("otp_input_nao_encontrado", "Campo OTP não encontrado");
     }
 
-    // 9. Reconectar após ação humana — conta já criada
-    log("retomada", "Ação humana concluída — reconectando");
-    const relaunch1 = await abrirPerfil(adsProfileId);
-    browser = await puppeteer.connect({ browserWSEndpoint: relaunch1.ws.puppeteer, defaultViewport: null });
-    const pagesAfter = await browser.pages();
-    const pageAfter = pagesAfter[0] || await browser.newPage();
-    pageAfter.setDefaultNavigationTimeout(NAV_TIMEOUT);
-    await enableFocusEmulation(pageAfter);
+    // Captcha pós-OTP
+    if (await checkCaptcha(page)) {
+      log("captcha_pos_otp", "Captcha detectado após OTP");
+      onStatus("caida", "CAPTCHA"); await cleanup(); return;
+    }
 
+    // 10. Conta criada — ler @ e email da conta
     log("conta_criada", "Lendo @ e email da conta");
-    await pageAfter.goto("https://www.instagram.com/accounts/edit/", {
-      waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT,
-    });
+    await sleep(2000);
+    await page.goto("https://www.instagram.com/accounts/edit/", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await sleep(1500);
-    const realUsername = await pageAfter.evaluate(() => {
+    const realUsername = await page.evaluate(() => {
       const input = document.querySelector('input[name="username"]');
       return input?.value ?? "";
     });
-    const finalUsername = realUsername || username;
+    finalUsername = realUsername || finalUsername;
     log("username", finalUsername);
 
-    const realEmail = await pageAfter.evaluate(() => {
+    const realEmail = await page.evaluate(() => {
       const input = document.querySelector('input[name="email"], input[type="email"]');
       return input?.value ?? "";
     });
-    log("email_conta", realEmail || "(não lido)");
+    log("email_conta", realEmail || portalEmail);
 
-    const remark = `@${finalUsername} | ${realEmail || "manual"} | ${password}`;
+    const remark = `@${finalUsername} | ${realEmail || portalEmail} | ${password}`;
     try { await atualizarRemark(adsProfileId, remark); log("remark", "OK"); } catch (err) { log("remark_falha", err.message); }
 
     onStatus("convite", null, adsProfileId, finalUsername);
 
-    // Fechar browser para o convite
-    try { await browser.close(); } catch {}
+    // Fechar portal
+    try { await portalPage.close(); } catch {}
+
+    // Disconnect para o convite
+    try { browser.disconnect(); } catch {}
     browser = null;
     try { await fecharPerfil(adsProfileId); } catch {}
 
-    // 10. Esperar convite do testador (timeout 15 min)
+    // 11. Esperar convite do testador (15 min)
     log("convite", "Aguardando convite do testador (15 min)");
     const continued = await waitContinue(15 * 60 * 1000);
     if (!continued) {
       log("convite_timeout", "Timeout do convite");
-      onStatus("caida", "CONVITE_TIMEOUT");
-      return;
+      onStatus("caida", "CONVITE_TIMEOUT"); return;
     }
 
-    // Reabrir perfil
+    // 12. Reabrir perfil — aba por URL
     log("retomada", "Reabrindo perfil para aceitar convite");
     const relaunched = await abrirPerfil(adsProfileId);
     browser = await puppeteer.connect({ browserWSEndpoint: relaunched.ws.puppeteer, defaultViewport: null });
     const pages2 = await browser.pages();
-    const page2 = pages2[0] || await browser.newPage();
+    const page2 = pages2.find(p => p.url().includes("instagram.com")) || pages2[0] || await browser.newPage();
     page2.setDefaultNavigationTimeout(NAV_TIMEOUT);
     await enableFocusEmulation(page2);
 
-    // 11. Aceitar convite do testador
+    // 13. Aceitar convite do testador
     log("aceitar_convite", "Abrindo developers.facebook.com");
     await page2.goto("https://developers.facebook.com", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
-    try {
-      await clickCenter(page2, 'a[href*="settings"], [role="link"]:has-text("Settings")');
-      await randomDelay(...D_SMALL);
-      await clickCenter(page2, 'a[href*="tester"], [role="link"]:has-text("Tester")');
-      await randomDelay(...D_SMALL);
-      await clickCenter(page2, 'button:has-text("Accept"), button:has-text("Aceitar")');
-      await randomDelay(...D_MED);
-    } catch (err) { log("convite_aceitar_falha", err.message); }
+    if (!(await clickText(page2, /Settings/i))) log("convite_settings", "Settings não encontrado");
+    await randomDelay(...D_SMALL);
+    if (!(await clickText(page2, /Tester|Test/i))) log("convite_tester", "Tester não encontrado");
+    await randomDelay(...D_SMALL);
+    if (!(await clickText(page2, /Accept|Aceitar/i))) log("convite_accept", "Accept não encontrado");
+    await randomDelay(...D_MED);
 
-    // 12. Link SaaS: "Continuar com Instagram"
+    // 14. Link SaaS: "Continuar com Instagram"
     log("link_saas", "Abrindo link SaaS");
     const saasPage = await browser.newPage();
     await enableFocusEmulation(saasPage);
     await saasPage.goto(linkSaas, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
 
-    let profissionalOk = false;
     for (let tentativa = 0; tentativa < 4; tentativa++) {
       try {
-        await clickCenter(saasPage, 'button:has-text("Continuar com Instagram"), a:has-text("Continuar com Instagram")');
+        if (!(await clickText(saasPage, /Continuar com Instagram/i))) {
+          log("profissional_btn", `Tentativa ${tentativa + 1}: botão não encontrado`);
+          await randomDelay(...D_MED);
+          continue;
+        }
         await randomDelay(...D_MED);
-        try { await clickCenter(saasPage, 'button:has-text("Continuar"), button:has-text("Continue")'); } catch {}
+        await clickText(saasPage, /Continuar|Continue/i);
         await randomDelay(...D_SMALL);
-        try { await clickCenter(saasPage, 'button:has-text("Criador"), [role="radio"]:has-text("Criador")'); } catch {}
+        await clickText(saasPage, /Criador|Creator/i);
         await randomDelay(...D_MICRO);
-        try { await clickCenter(saasPage, 'button:has-text("Avançar"), button:has-text("Next")'); } catch {}
+        await clickText(saasPage, /Avançar|Next/i);
         await randomDelay(...D_SMALL);
-        try { await clickCenter(saasPage, 'button:has-text("Avançar"), button:has-text("Next")'); } catch {}
+        await clickText(saasPage, /Avançar|Next/i);
         await randomDelay(...D_SMALL);
-        try { await clickCenter(saasPage, '[role="option"]:has-text("Blog pessoal"), button:has-text("Blog pessoal")'); } catch {}
+        await clickText(saasPage, /Blog pessoal|Personal blog/i);
         await randomDelay(...D_MICRO);
-        try { await clickCenter(saasPage, 'button:has-text("Avançar"), button:has-text("Next")'); } catch {}
+        await clickText(saasPage, /Avançar|Next/i);
         await randomDelay(...D_SMALL);
-        try { await clickCenter(saasPage, 'button:has-text("Continuar"), button:has-text("Continue")'); } catch {}
+        await clickText(saasPage, /Continuar|Continue/i);
         await randomDelay(...D_SMALL);
-        try { await clickCenter(saasPage, 'button:has-text("Concluir"), button:has-text("Done")'); } catch {}
+        await clickText(saasPage, /Concluir|Done/i);
         await randomDelay(...D_MED);
-        try { await clickCenter(saasPage, 'button:has-text("Continuar"), button:has-text("Continue")'); } catch {}
+        await clickText(saasPage, /Continuar|Continue/i);
         await randomDelay(...D_SMALL);
-        try { await clickCenter(saasPage, 'button:has-text("Salvar"), button:has-text("Save")'); } catch {}
-        profissionalOk = true;
+        await clickText(saasPage, /Salvar|Save/i);
         break;
       } catch {
         log("profissional_tentativa", `Tentativa ${tentativa + 1} falhou`);
@@ -315,33 +647,34 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       }
     }
 
-    if (!profissionalOk) {
-      log("profissional_falhou", "Fluxo profissional falhou após 4 tentativas");
-      onStatus("caida", "PROFISSIONAL_FALHOU");
-      await cleanup();
-      return;
+    const saasOk = await waitText(saasPage, /Conta conectada|conectada com sucesso|Continuar com Instagram/i, 10_000);
+    if (!saasOk) {
+      log("profissional_falhou", "SaaS não confirmou conexão");
+      onStatus("caida", "SAAS_NAO_CONFIRMOU");
+      await cleanup(); return;
     }
+    log("profissional_ok", "Conta conectada no SaaS");
     onStatus("conectando");
 
-    // 13. Link Suite: Aceitar
+    // 15. Link Suite: Aceitar
     log("link_suite", "Abrindo link Suite");
     const suitePage = await browser.newPage();
     await enableFocusEmulation(suitePage);
     await suitePage.goto(linkSuite, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
-    try { await clickCenter(suitePage, 'button:has-text("Aceitar"), button:has-text("Accept")'); } catch {}
+    await clickText(suitePage, /Aceitar|Accept/i);
     await randomDelay(...D_SMALL);
-    try { await clickCenter(suitePage, 'button:has-text("Bloquear"), button:has-text("Block")'); } catch {}
+    await clickText(suitePage, /Bloquear|Block/i);
     await randomDelay(...D_SMALL);
-    try { await clickCenter(suitePage, '[aria-label="Close"], [aria-label="Fechar"], button:has-text("×")'); } catch {}
+    await clickText(suitePage, /Close|Fechar|×/i);
     await randomDelay(...D_SMALL);
 
-    // 14. Upload de story
+    // 16. Upload de story
     log("upload_story", "Create story + upload");
-    try { await clickCenter(suitePage, 'button:has-text("Create story"), a:has-text("Create story"), button:has-text("Criar story")'); } catch {}
+    await clickText(suitePage, /Create story|Criar story/i);
     await randomDelay(...D_MED);
 
-    const storyFile = await pickMedia(mediaDirs.story);
+    const storyFile = await pickMedia(mediaDirs?.story);
     if (storyFile) {
       const fileInput = await suitePage.$('input[type="file"]');
       if (fileInput) {
@@ -354,66 +687,67 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     }
     await randomDelay(...D_MED);
 
-    // 15. Sticker de link
-    log("sticker_link", "Adicionando sticker de link");
-    try {
-      await clickCenter(suitePage, 'button:has-text("Edit"), button:has-text("Editar")');
+    // 17. Sticker de link — usa linkSticker, não linkSaas
+    const stickerUrl = linkSticker || linkSaas;
+    log("sticker_link", `Adicionando sticker de link: ${stickerUrl.slice(0, 40)}`);
+    if (await clickText(suitePage, /Edit|Editar/i)) {
       await randomDelay(...D_SMALL);
-      await clickCenter(suitePage, 'button:has-text("More stickers"), button:has-text("Mais adesivos")');
+      await clickText(suitePage, /More stickers|Mais adesivos/i);
       await randomDelay(...D_SMALL);
-      await clickCenter(suitePage, 'button:has-text("Link")');
+      await clickText(suitePage, "Link", { exato: true });
       await randomDelay(...D_SMALL);
       const linkInput = await suitePage.$('input[placeholder*="URL"], input[placeholder*="link"], input[type="url"]');
-      if (linkInput) { await linkInput.click(); await humanType(suitePage, linkSaas); }
+      if (linkInput) { await digitar(suitePage, linkInput, stickerUrl); }
       if (legendaSticker) {
         const labelInput = await suitePage.$('input[placeholder*="label"], input[placeholder*="legenda"], input[placeholder*="Personalizar"]');
-        if (labelInput) { await labelInput.click(); await humanType(suitePage, legendaSticker); }
+        if (labelInput) { await digitar(suitePage, labelInput, legendaSticker); }
       }
       await randomDelay(...D_SMALL);
-      await clickCenter(suitePage, 'button:has-text("Apply"), button:has-text("Aplicar")');
+      await clickText(suitePage, /Apply|Aplicar/i);
       await randomDelay(...D_MED);
-    } catch (err) { log("sticker_falha", err.message); }
+    }
 
-    try { await clickCenter(suitePage, 'button:has-text("Share"), button:has-text("Compartilhar")'); } catch {}
+    await clickText(suitePage, /Share|Compartilhar/i);
     await randomDelay(...D_NAV);
     log("story_postado", "Story compartilhado");
 
-    // 16. Editar perfil
+    // 18. Editar perfil
     log("editar_perfil", "Configurando perfil");
     await suitePage.close();
-    const igPage = (await browser.pages())[0] || await browser.newPage();
+    const igPage = (await browser.pages()).find(p => p.url().includes("instagram.com")) || (await browser.pages())[0] || await browser.newPage();
     await enableFocusEmulation(igPage);
     await igPage.goto("https://www.instagram.com/accounts/edit/", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
 
-    // 17. Destaque
+    // 19. Destaque
     if (nomeDestaque) {
       log("destaque", `Criando destaque: ${nomeDestaque}`);
       await igPage.goto(`https://www.instagram.com/${finalUsername}/`, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
       await randomDelay(...D_NAV);
-      try {
-        await clickCenter(igPage, 'button:has-text("+ Novo"), button:has-text("New"), [aria-label*="highlight"]');
+      if (await clickText(igPage, /\+ Novo|New|highlight/i)) {
         await randomDelay(...D_SMALL);
         const hNameInput = await igPage.$('input[placeholder*="nome"], input[placeholder*="Name"]');
-        if (hNameInput) { await hNameInput.click(); await humanType(igPage, nomeDestaque); }
-        await clickCenter(igPage, 'button:has-text("Avançar"), button:has-text("Next")');
+        if (hNameInput) await digitar(igPage, hNameInput, nomeDestaque);
+        await clickText(igPage, /Avançar|Next/i);
         await randomDelay(...D_SMALL);
         const storyItem = await igPage.$('[role="checkbox"], [role="option"], img[alt*="story"]');
         if (storyItem) await storyItem.click();
         await randomDelay(...D_MICRO);
-        await clickCenter(igPage, 'button:has-text("Avançar"), button:has-text("Next")');
+        await clickText(igPage, /Avançar|Next/i);
         await randomDelay(...D_SMALL);
-        await clickCenter(igPage, 'button:has-text("Concluir"), button:has-text("Done")');
+        await clickText(igPage, /Concluir|Done/i);
         await randomDelay(...D_MED);
-      } catch (err) { log("destaque_falha", err.message); }
+      } else {
+        log("destaque_btn", "Botão de destaque não encontrado");
+      }
     }
 
-    // 18. Foto de perfil + bio
+    // 20. Foto de perfil + bio
     log("foto_bio", "Foto de perfil e bio");
     await igPage.goto("https://www.instagram.com/accounts/edit/", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
 
-    const perfilFile = await pickMedia(mediaDirs.perfil);
+    const perfilFile = await pickMedia(mediaDirs?.perfil);
     if (perfilFile) {
       const avatarInput = await igPage.$('input[type="file"][accept*="image"]');
       if (avatarInput) {
@@ -427,10 +761,10 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       const bioField = await igPage.$('textarea[name="biography"], textarea[id*="bio"]');
       if (bioField) { await bioField.click({ clickCount: 3 }); await humanType(igPage, bio); await randomDelay(...D_SMALL); }
     }
-    try { await clickCenter(igPage, 'button:has-text("Salvar"), button[type="submit"]'); } catch {}
+    await clickText(igPage, /Salvar|Save/i);
     await randomDelay(...D_MED);
 
-    // 19. Exportar sessão (cookies)
+    // 21. Exportar cookies → disconnect → fechar → apagar perfil
     log("sessao", "Exportando cookies");
     try {
       const cookies = await igPage.cookies();
@@ -444,7 +778,10 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       onStatus("caida", "SESSAO_NAO_EXPORTADA");
     }
 
-    await cleanup();
+    try { browser.disconnect(); } catch {}
+    browser = null;
+    try { await fecharPerfil(adsProfileId); } catch {}
+    try { await apagarPerfil(adsProfileId); } catch (err) { log("apagar_perfil_falha", err.message); }
     log("fim", "Fluxo completo");
   } catch (err) {
     log("erro_fatal", err.message);
@@ -453,157 +790,7 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
   }
 }
 
-// ── Fluxo clássico (todos os campos numa tela) ────────────────
-
-async function fillClassic(page, { full, username, password, birthday, log }) {
-  log("classic", "Preenchendo formulário clássico (email vazio — humano preenche)");
-
-  await clickAndType(page, 'input[name="fullName"]', full);
-  await randomDelay(...D_MICRO);
-  await clickAndType(page, 'input[name="username"]', username);
-  await randomDelay(...D_MICRO);
-  await clickAndType(page, 'input[name="password"]', password);
-  await randomDelay(...D_SMALL);
-
-  log("signup_submit", "Enviando formulário");
-  try { await clickCenter(page, 'button[type="submit"]'); } catch {}
-  await randomDelay(...D_MED);
-
-  await fillBirthday(page, birthday, log);
-}
-
-// ── Fluxo Conta Meta (multi-etapas) ───────────────────────────
-
-async function fillMetaAccount(page, { full, username, password, birthday, log }) {
-  const filled = new Set();
-  let emailSkipped = false;
-  let noNewCount = 0;
-
-  for (let screen = 0; screen < 10; screen++) {
-    let screenText;
-    try {
-      screenText = await page.evaluate(() => document.body.innerText.slice(0, 200));
-    } catch {
-      log("meta_frame", "Frame perdido — esperando 2s");
-      await sleep(2000);
-      try { screenText = await page.evaluate(() => document.body.innerText.slice(0, 200)); } catch { break; }
-    }
-    log("meta_tela", `[${screen}] ${screenText.slice(0, 100).replace(/\n/g, " ")}`);
-
-    if (await checkCaptcha(page)) throw new Error("CAPTCHA");
-
-    const otpField = await page.$('input[name="confirmationCode"], input[name="email_confirmation_code"]');
-    if (otpField) { log("meta_done", "Tela de OTP alcançada"); break; }
-
-    const monthSel = await page.$('select[title*="Month"], select[title*="Mês"], select[name="month"]');
-    if (monthSel) {
-      await fillBirthday(page, birthday, log);
-      filled.add("birthday");
-      noNewCount = 0;
-      await sleep(1500);
-      continue;
-    }
-
-    const inputs = await getVisibleInputs(page);
-    if (!inputs.length) {
-      const btn = await clickNextButton(page);
-      if (!btn) break;
-      log("meta_avanco", `Sem inputs — clicou: ${btn}`);
-      await sleep(2000);
-      continue;
-    }
-
-    let didFill = false;
-    for (const info of inputs) {
-      const kind = classifyInput(info);
-
-      if (kind === "email") {
-        if (!emailSkipped) log("meta_skip", "email/phone (vazio — humano preenche)");
-        emailSkipped = true;
-        continue;
-      }
-
-      if (kind === "unknown" && !emailSkipped) {
-        log("meta_skip", `input desconhecido (provável email) — ${info.id || info.name || "sem id"}`);
-        emailSkipped = true;
-        continue;
-      }
-
-      let fillValue, label;
-      if (kind === "password" && !filled.has("password")) {
-        fillValue = password; label = "password";
-      } else if (kind === "fullname" && !filled.has("fullname")) {
-        fillValue = full; label = "fullname";
-      } else if (kind === "username" && !filled.has("username")) {
-        fillValue = username; label = "username";
-      } else if (kind === "unknown") {
-        if (!filled.has("fullname")) { fillValue = full; label = "fullname"; }
-        else if (!filled.has("username")) { fillValue = username; label = "username"; }
-        else continue;
-      } else continue;
-
-      if (!fillValue) continue;
-
-      const selector = info.name
-        ? `input[name="${info.name}"]`
-        : info.id
-          ? `input#${info.id}`
-          : info.type === "password"
-            ? 'input[type="password"]'
-            : `input[aria-label="${info.ariaLabel}"]`;
-
-      const el = await page.$(selector);
-      if (!el) continue;
-
-      log("meta_preencher", `${label}: ${fillValue.slice(0, 25)} (${selector.slice(0, 50)})`);
-      await el.click();
-      await humanType(page, fillValue);
-      filled.add(label);
-      didFill = true;
-      await randomDelay(...D_MICRO);
-    }
-
-    if (didFill) {
-      noNewCount = 0;
-      log("meta_submit", "Avançando");
-      await randomDelay(...D_SMALL);
-      const btn = await clickNextButton(page);
-      log("meta_submit", btn || "(nenhum botão)");
-      await sleep(2000);
-    } else {
-      noNewCount++;
-      if (noNewCount >= 2) { log("meta_done", "Nada novo para preencher"); break; }
-      const btn = await clickNextButton(page);
-      if (btn) { log("meta_avanco", `Tentando avançar: ${btn}`); await sleep(2000); }
-      else break;
-    }
-  }
-
-  log("meta_campos", `Preenchidos: ${[...filled].join(", ")}`);
-}
-
-// ── utilitários ────────────────────────────────────────────────
-
-async function clickAndType(page, selector, text) {
-  const el = await page.$(selector);
-  if (!el) return;
-  await el.click();
-  await humanType(page, text);
-}
-
-async function fillBirthday(page, birthday, log) {
-  const monthSel = await page.$('select[title*="Month"], select[title*="Mês"], select[name="month"]');
-  if (!monthSel) return;
-  log("birthday", `${birthday.day}/${birthday.month}/${birthday.year}`);
-  await monthSel.select(String(birthday.month));
-  const daySel = await page.$('select[title*="Day"], select[title*="Dia"], select[name="day"]');
-  if (daySel) await daySel.select(String(birthday.day));
-  const yearSel = await page.$('select[title*="Year"], select[title*="Ano"], select[name="year"]');
-  if (yearSel) await yearSel.select(String(birthday.year));
-  await randomDelay(...D_SMALL);
-  await clickNextButton(page);
-  await randomDelay(...D_MED);
-}
+// ── utilitários ───────────────────────────────────────────────
 
 const usedFiles = new Set();
 
