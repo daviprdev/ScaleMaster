@@ -13,14 +13,14 @@ apt-get install -y --no-install-recommends \
   libnss3 \
   libatk1.0-0 \
   libatk-bridge2.0-0 \
-  libcups2 \
+  libcups2t64 \
   libdrm2 \
   libxkbcommon0 \
   libxcomposite1 \
   libxdamage1 \
   libxrandr2 \
   libgbm1 \
-  libasound2 \
+  libasound2t64 \
   libpango-1.0-0 \
   libcairo2 \
   libx11-xcb1 \
