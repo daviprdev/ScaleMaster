@@ -154,51 +154,21 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     const password = randomPassword();
     const birthday = randomBirthday();
 
-    // 5. Obter email do portal (em paralelo com detecção do form)
-    log("portal_email", "Abrindo portal de e-mail");
-    const portalPage = await browser.newPage();
-    await enableFocusEmulation(portalPage);
-    const portalNav = portalPage.goto(portalLink, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
-
-    // Detectar tipo de formulário
-    await page.bringToFront();
+    // 5. Detectar tipo de formulário e preencher (SEM email — humano preenche depois)
     const isClassic = await waitForSpa(page, () =>
       !!document.querySelector('input[name="fullName"]') &&
       !!document.querySelector('input[name="emailOrPhone"]')
     , 8000);
 
-    // Enquanto isso, pegar o email do portal
-    await portalNav.catch(() => {});
-    await portalPage.bringToFront();
-    await sleep(500);
-    try { await clickCenter(portalPage, 'a[href*="inbox"], button:has-text("Continue")'); } catch {}
-    await randomDelay(...D_SMALL);
-    try { await clickCenter(portalPage, 'button:has-text("Start OTP"), a:has-text("Start OTP")'); } catch {}
-    await randomDelay(...D_SMALL);
-
-    let email = await portalPage.evaluate(() => {
-      const el = document.querySelector('[data-testid="email-address"], .email-address, [class*="email"]');
-      if (el) return el.textContent?.trim() ?? "";
-      for (const e of document.querySelectorAll("*")) {
-        const t = e.textContent?.trim() ?? "";
-        if (t.includes("@") && t.includes(".") && t.length < 100 && !t.includes(" ")) return t;
-      }
-      return "";
-    });
-    log("email", email || "(não encontrado)");
-
-    await page.bringToFront();
-
-    // 6. Preencher — Clássico ou Conta Meta
     if (isClassic) {
       log("signup_tipo", "Formulário clássico detectado");
-      await fillClassic(page, { email, full, username, password, birthday, log });
+      await fillClassic(page, { full, username, password, birthday, log });
     } else {
-      log("signup_tipo", "Formulário Conta Meta detectado — fluxo multi-etapas");
-      await fillMetaAccount(page, { email, full, username, password, birthday, log });
+      log("signup_tipo", "Formulário Conta Meta — multi-etapas");
+      await fillMetaAccount(page, { full, username, password, birthday, log });
     }
 
-    // 7. Captcha pré-OTP
+    // 6. Captcha?
     if (await checkCaptcha(page)) {
       log("captcha", "Captcha detectado");
       onStatus("caida", "CAPTCHA");
@@ -206,67 +176,55 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       return;
     }
 
-    // 8. Aguardar OTP no portal (polling a cada 1.5s)
-    log("aguardar_otp", "Esperando código OTP (180s)");
-    await portalPage.bringToFront();
-    let otp = "";
-    const otpDeadline = Date.now() + 180_000;
-    while (Date.now() < otpDeadline) {
-      await sleep(1500);
-      try { await portalPage.reload({ waitUntil: "domcontentloaded", timeout: 15000 }); } catch {}
-      const code = await portalPage.evaluate(() => {
-        for (const el of document.querySelectorAll("*")) {
-          const t = el.textContent?.trim() ?? "";
-          if (/^\d{6}$/.test(t)) return t;
-        }
-        return "";
-      });
-      if (code) { otp = code; break; }
-    }
-    if (!otp) {
-      log("otp_timeout", "OTP não recebido em 180s");
-      onStatus("caida", "OTP_TIMEOUT");
-      await cleanup();
-      return;
-    }
-    log("otp_recebido", otp);
-
-    // Colar OTP no Instagram
+    // 7. Abrir portal de email em nova aba (humano vai copiar o email e OTP)
+    log("portal", "Abrindo portal de e-mail em nova aba");
+    const portalPage = await browser.newPage();
+    await enableFocusEmulation(portalPage);
+    await portalPage.goto(portalLink, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await page.bringToFront();
-    const otpInput = await page.$('input[name="confirmationCode"], input[name="email_confirmation_code"]')
-      || await page.$('input[type="text"], input[type="number"]');
-    if (otpInput) {
-      await otpInput.click();
-      await humanType(page, otp);
-      await randomDelay(...D_SMALL);
-      await clickNextButton(page);
-    }
-    await randomDelay(...D_MED);
 
-    // Captcha pós-OTP
-    if (await checkCaptcha(page)) {
-      log("captcha_pos_otp", "Captcha detectado após OTP");
-      onStatus("caida", "CAPTCHA");
-      await cleanup();
+    // 8. Pausar — ação humana necessária (preencher email + OTP manualmente)
+    log("aguardando_email", "Campos preenchidos, portal aberto — esperando ação humana");
+    try { browser.disconnect(); } catch {}
+    browser = null;
+    onStatus("aguardando_email", null, adsProfileId);
+
+    const emailContinued = await waitContinue(30 * 60 * 1000);
+    if (!emailContinued) {
+      log("email_timeout", "Timeout da ação humana (30 min)");
+      onStatus("caida", "EMAIL_TIMEOUT");
+      try { await fecharPerfil(adsProfileId); } catch {}
       return;
     }
 
-    // 9. Conta criada — ler o @
-    log("conta_criada", "Lendo @ da conta");
-    await sleep(1500);
-    await page.goto("https://www.instagram.com/accounts/edit/", {
+    // 9. Reconectar após ação humana — conta já criada
+    log("retomada", "Ação humana concluída — reconectando");
+    const relaunch1 = await abrirPerfil(adsProfileId);
+    browser = await puppeteer.connect({ browserWSEndpoint: relaunch1.ws.puppeteer, defaultViewport: null });
+    const pagesAfter = await browser.pages();
+    const pageAfter = pagesAfter[0] || await browser.newPage();
+    pageAfter.setDefaultNavigationTimeout(NAV_TIMEOUT);
+    await enableFocusEmulation(pageAfter);
+
+    log("conta_criada", "Lendo @ e email da conta");
+    await pageAfter.goto("https://www.instagram.com/accounts/edit/", {
       waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT,
     });
     await sleep(1500);
-    const realUsername = await page.evaluate(() => {
+    const realUsername = await pageAfter.evaluate(() => {
       const input = document.querySelector('input[name="username"]');
       return input?.value ?? "";
     });
     const finalUsername = realUsername || username;
     log("username", finalUsername);
 
-    // Salvar credenciais no remark
-    const remark = `@${finalUsername} | ${email} | ${password}`;
+    const realEmail = await pageAfter.evaluate(() => {
+      const input = document.querySelector('input[name="email"], input[type="email"]');
+      return input?.value ?? "";
+    });
+    log("email_conta", realEmail || "(não lido)");
+
+    const remark = `@${finalUsername} | ${realEmail || "manual"} | ${password}`;
     try { await atualizarRemark(adsProfileId, remark); log("remark", "OK"); } catch (err) { log("remark_falha", err.message); }
 
     onStatus("convite", null, adsProfileId, finalUsername);
@@ -276,7 +234,7 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     browser = null;
     try { await fecharPerfil(adsProfileId); } catch {}
 
-    // 10. Esperar botão Continuar (timeout 15 min)
+    // 10. Esperar convite do testador (timeout 15 min)
     log("convite", "Aguardando convite do testador (15 min)");
     const continued = await waitContinue(15 * 60 * 1000);
     if (!continued) {
@@ -487,11 +445,9 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
 
 // ── Fluxo clássico (todos os campos numa tela) ────────────────
 
-async function fillClassic(page, { email, full, username, password, birthday, log }) {
-  log("classic", "Preenchendo formulário clássico");
+async function fillClassic(page, { full, username, password, birthday, log }) {
+  log("classic", "Preenchendo formulário clássico (email vazio — humano preenche)");
 
-  await clickAndType(page, 'input[name="emailOrPhone"]', email);
-  await randomDelay(...D_MICRO);
   await clickAndType(page, 'input[name="fullName"]', full);
   await randomDelay(...D_MICRO);
   await clickAndType(page, 'input[name="username"]', username);
@@ -503,76 +459,74 @@ async function fillClassic(page, { email, full, username, password, birthday, lo
   try { await clickCenter(page, 'button[type="submit"]'); } catch {}
   await randomDelay(...D_MED);
 
-  // Birthday (aparece após submit)
   await fillBirthday(page, birthday, log);
 }
 
 // ── Fluxo Conta Meta (multi-etapas) ───────────────────────────
 
-async function fillMetaAccount(page, { email, full, username, password, birthday, log }) {
-  // Mapa de dados por tipo de campo
-  const dataMap = {
-    email: email,
-    fullname: full,
-    username: username,
-    password: password,
-  };
+async function fillMetaAccount(page, { full, username, password, birthday, log }) {
   const filled = new Set();
+  let emailSkipped = false;
+  let noNewCount = 0;
 
   for (let screen = 0; screen < 10; screen++) {
-    // Dump da tela para diagnóstico
-    const url = page.url();
     const screenText = await page.evaluate(() => document.body.innerText.slice(0, 200));
-    log("meta_tela", `[${screen}] ${url.slice(0, 60)} | ${screenText.slice(0, 80).replace(/\n/g, " ")}`);
+    log("meta_tela", `[${screen}] ${screenText.slice(0, 100).replace(/\n/g, " ")}`);
 
-    // Captcha?
     if (await checkCaptcha(page)) throw new Error("CAPTCHA");
 
-    // Já chegou na tela de OTP? Parar aqui.
-    const otpInput = await page.$('input[name="confirmationCode"], input[name="email_confirmation_code"]');
-    if (otpInput) { log("meta_signup", "Tela de OTP alcançada"); break; }
+    const otpField = await page.$('input[name="confirmationCode"], input[name="email_confirmation_code"]');
+    if (otpField) { log("meta_done", "Tela de OTP alcançada"); break; }
 
-    // Birthday? (selects de mês/dia/ano)
     const monthSel = await page.$('select[title*="Month"], select[title*="Mês"], select[name="month"]');
     if (monthSel) {
       await fillBirthday(page, birthday, log);
       filled.add("birthday");
+      noNewCount = 0;
       await sleep(1500);
       continue;
     }
 
-    // Encontrar inputs visíveis na tela atual
     const inputs = await getVisibleInputs(page);
-    if (inputs.length === 0) {
-      // Sem inputs — pode ser tela intermediária, tentar avançar
-      log("meta_tela", "Sem inputs visíveis — tentando avançar");
-      const btnText = await clickNextButton(page);
-      if (!btnText) { log("meta_tela", "Sem botão para avançar — saindo"); break; }
-      log("meta_tela", `Clicou: ${btnText}`);
+    if (!inputs.length) {
+      const btn = await clickNextButton(page);
+      if (!btn) break;
+      log("meta_avanco", `Sem inputs — clicou: ${btn}`);
       await sleep(2000);
       continue;
     }
 
-    let filledSomething = false;
+    let didFill = false;
     for (const info of inputs) {
       const kind = classifyInput(info);
 
-      // Já preencheu este tipo? Pular
-      if (filled.has(kind)) continue;
-
-      const value = dataMap[kind];
-      if (!value && kind !== "unknown") continue;
-
-      // Para "unknown", tentar adivinhar: se parece input de texto genérico
-      // e ainda não preenchemos email, usar email; senão nome
-      let fillValue = value;
-      if (kind === "unknown") {
-        if (!filled.has("email")) fillValue = email;
-        else if (!filled.has("fullname")) fillValue = full;
-        else continue;
+      if (kind === "email") {
+        if (!emailSkipped) log("meta_skip", "email/phone (vazio — humano preenche)");
+        emailSkipped = true;
+        continue;
       }
 
-      // Buscar o elemento pelo seletor mais específico possível
+      if (kind === "unknown" && !emailSkipped) {
+        log("meta_skip", `input desconhecido (provável email) — ${info.id || info.name || "sem id"}`);
+        emailSkipped = true;
+        continue;
+      }
+
+      let fillValue, label;
+      if (kind === "password" && !filled.has("password")) {
+        fillValue = password; label = "password";
+      } else if (kind === "fullname" && !filled.has("fullname")) {
+        fillValue = full; label = "fullname";
+      } else if (kind === "username" && !filled.has("username")) {
+        fillValue = username; label = "username";
+      } else if (kind === "unknown") {
+        if (!filled.has("fullname")) { fillValue = full; label = "fullname"; }
+        else if (!filled.has("username")) { fillValue = username; label = "username"; }
+        else continue;
+      } else continue;
+
+      if (!fillValue) continue;
+
       const selector = info.name
         ? `input[name="${info.name}"]`
         : info.id
@@ -584,28 +538,31 @@ async function fillMetaAccount(page, { email, full, username, password, birthday
       const el = await page.$(selector);
       if (!el) continue;
 
-      const label = kind === "unknown"
-        ? (filled.has("email") ? "fullname" : "email")
-        : kind;
-
-      log("meta_preencher", `${label}: ${fillValue.slice(0, 30)}... (${selector.slice(0, 50)})`);
+      log("meta_preencher", `${label}: ${fillValue.slice(0, 25)} (${selector.slice(0, 50)})`);
       await el.click();
       await humanType(page, fillValue);
-      filled.add(kind === "unknown" ? label : kind);
-      filledSomething = true;
+      filled.add(label);
+      didFill = true;
       await randomDelay(...D_MICRO);
     }
 
-    if (filledSomething || inputs.length > 0) {
+    if (didFill) {
+      noNewCount = 0;
       log("meta_submit", "Avançando");
       await randomDelay(...D_SMALL);
-      const btnText = await clickNextButton(page);
-      log("meta_submit", btnText || "(nenhum botão)");
+      const btn = await clickNextButton(page);
+      log("meta_submit", btn || "(nenhum botão)");
       await sleep(2000);
+    } else {
+      noNewCount++;
+      if (noNewCount >= 2) { log("meta_done", "Nada novo para preencher"); break; }
+      const btn = await clickNextButton(page);
+      if (btn) { log("meta_avanco", `Tentando avançar: ${btn}`); await sleep(2000); }
+      else break;
     }
   }
 
-  log("meta_signup", `Campos preenchidos: ${[...filled].join(", ")}`);
+  log("meta_campos", `Preenchidos: ${[...filled].join(", ")}`);
 }
 
 // ── utilitários ────────────────────────────────────────────────
