@@ -1,0 +1,160 @@
+/**
+ * nova-conta.mjs — orquestrador: lança contexto persistente Patchright,
+ * roda criarConta → montarConta na mesma sessão, exporta cookies, envia dados.
+ */
+import { mkdir } from "fs/promises";
+import { join, resolve } from "path";
+import { chromium } from "patchright";
+import { criarConta } from "./criar-conta.mjs";
+import { montarConta } from "./montar-conta.mjs";
+import { gerarFingerprint, carregarFingerprint, salvarFingerprint, perfilDir, gridPosition } from "../lib/perfil.mjs";
+import { gerarScriptFingerprint } from "../lib/fingerprint.mjs";
+import { proxyDoPool, derivarSessao, verificarIpNoBrowser } from "../lib/proxy.mjs";
+import { updateStatus, enviarDadosConta } from "../lib/sync.mjs";
+import { ts } from "../lib/util.mjs";
+
+const NAV_TIMEOUT = 60000;
+
+function mapErro(err) {
+  const msg = err.message || "";
+  if (msg.includes("CAPTCHA")) return { status: "caida", motivo: "captcha" };
+  if (msg.includes("OTP_TIMEOUT")) return { status: "caida", motivo: "otp_timeout" };
+  if (msg.includes("EMAIL_EM_USO")) return { status: "caida", motivo: "email_em_uso" };
+  if (msg.includes("PORTAL_SEM")) return { status: "caida", motivo: "portal_erro" };
+  if (msg.includes("DIGITAR_FALHOU")) return { status: "caida", motivo: "digitar_falhou" };
+  if (msg.includes("SIGNUP_SEM_FORMULARIO")) return { status: "caida", motivo: "signup_sem_formulario" };
+  if (/net::|ERR_|ECONNREFUSED|ETIMEDOUT/.test(msg)) return { status: "fila", motivo: "rede" };
+  return { status: "caida", motivo: msg.slice(0, 80) };
+}
+
+export async function novaConta({
+  jobId, perfilId, input, config, semaforo, log,
+}) {
+  const {
+    saasUrl, token, proxyPool, headless, xvfbDisplay,
+    nomeDestaque, linkSaas, linkSticker, legendaSticker,
+    bio, portalLink, codigoResgate,
+    mediaPerfil, mediaStory,
+  } = config;
+
+  const profileDir = perfilDir(perfilId);
+  const debugDir = join(profileDir, "debug");
+  await mkdir(debugDir, { recursive: true });
+
+  const mediaDirs = {
+    perfil: mediaPerfil ? resolve(mediaPerfil) : null,
+    story: mediaStory ? resolve(mediaStory) : null,
+  };
+
+  let fp = carregarFingerprint(perfilId);
+  if (!fp) {
+    fp = gerarFingerprint();
+    salvarFingerprint(perfilId, fp);
+  }
+
+  const proxy = proxyDoPool(proxyPool, perfilId);
+  const sessao = await derivarSessao(perfilId);
+  const proxyOpt = proxy
+    ? {
+        server: `${proxy.protocol || "http"}://${proxy.host}:${proxy.port}`,
+        username: proxy.user,
+        password: proxy.pass,
+      }
+    : undefined;
+
+  const grid = gridPosition(perfilId);
+  const fpScript = gerarScriptFingerprint(fp);
+
+  const release = await semaforo.acquire();
+  let context = null;
+  let dados = null;
+
+  try {
+    log("launch", `Perfil ${perfilId} | proxy ${proxy?.host || "sem"} | sessão ${sessao.slice(0, 8)}`);
+    await updateStatus(saasUrl, token, perfilId, "criando");
+
+    const launchArgs = [
+      "--disable-blink-features=AutomationControlled",
+      "--disable-features=IsolateOrigins,site-per-process",
+      "--no-first-run",
+      "--no-default-browser-check",
+      `--window-position=${grid.x},${grid.y}`,
+    ];
+    if (xvfbDisplay) launchArgs.push(`--display=${xvfbDisplay}`);
+
+    context = await chromium.launchPersistentContext(profileDir, {
+      headless: headless !== false,
+      args: launchArgs,
+      viewport: { width: fp.screen.width, height: fp.screen.height },
+      locale: "pt-BR",
+      timezoneId: "America/Sao_Paulo",
+      proxy: proxyOpt,
+      ignoreHTTPSErrors: true,
+    });
+
+    // Injetar fingerprint antes de qualquer navegação
+    await context.addInitScript(fpScript);
+
+    const page = context.pages()[0] || await context.newPage();
+
+    // Verificar IP
+    const ipOk = await verificarIpNoBrowser(page);
+    if (!ipOk) {
+      log("ip_falha", "Não conseguiu verificar IP — continuando mesmo assim");
+    }
+
+    // ── Criar conta ────────────────────────────────────────────
+    dados = await criarConta({
+      context, page, debugDir, log, mediaDirs,
+      input: { portalLink, codigoResgate, bio },
+    });
+    log("conta_criada", `@${dados.username}`);
+
+    // ── Montar conta ───────────────────────────────────────────
+    const montagem = await montarConta({
+      context, page, debugDir, log, mediaDirs,
+      input: { linkSticker, legendaSticker, nomeDestaque, linkSaas },
+      dados,
+      saasUrl, token, perfilId, jobId,
+    });
+
+    // ── Exportar cookies ───────────────────────────────────────
+    let cookies = [];
+    try {
+      cookies = await context.cookies();
+    } catch {}
+
+    // ── Enviar dados ao SaaS ───────────────────────────────────
+    const finalStatus = montagem.oauthOk ? "conectada" : "convite";
+    await updateStatus(saasUrl, token, perfilId, finalStatus, null, dados.username);
+
+    await enviarDadosConta(saasUrl, token, perfilId, {
+      username: dados.username,
+      password: dados.password,
+      email: dados.email,
+      totpSecret: dados.totpSecret,
+      birthday: dados.birthday,
+      nome: dados.nome,
+      proxy: proxy ? `${proxy.host}:${proxy.port}:${proxy.user}:${proxy.pass}` : null,
+      sessaoProxy: sessao,
+      fingerprint: fp,
+      cookies: cookies.length > 0 ? JSON.stringify(cookies) : null,
+      criadoEm: ts(),
+    });
+
+    log("fim", `@${dados.username} → ${finalStatus}`);
+    return { ok: true, username: dados.username, status: finalStatus };
+
+  } catch (err) {
+    log("erro", err.message?.slice(0, 120));
+    const mapped = mapErro(err);
+    await updateStatus(saasUrl, token, perfilId, mapped.status, mapped.motivo, dados?.username);
+    return { ok: false, error: err.message, ...mapped };
+
+  } finally {
+    if (context) {
+      try { await context.close(); } catch {}
+    }
+    release();
+  }
+}
