@@ -34,7 +34,7 @@ export async function fetchJobs(saasUrl, token) {
     const jobs = [];
     for (const lote of data.lotes ?? []) {
       for (const perfil of lote.perfis ?? []) {
-        if (perfil.jobStatus === "queued") {
+        if (perfil.jobStatus === "queued" && perfil.jobKind === "vps-conta") {
           jobs.push({ jobId: perfil.jobId, perfilId: perfil.id, lote });
         }
       }

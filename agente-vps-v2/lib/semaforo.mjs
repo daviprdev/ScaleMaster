@@ -16,20 +16,22 @@ export class Semaforo {
     return this.ramLivre() >= this.ramMinima;
   }
 
-  async adquirir() {
+  async acquire() {
     if (this.corrente < this.max && this.ramOk()) {
       this.corrente++;
-      return;
+    } else {
+      await new Promise((resolve) => this._fila.push(resolve));
+      this.corrente++;
     }
-    await new Promise((resolve) => this._fila.push(resolve));
-    this.corrente++;
-  }
-
-  liberar() {
-    this.corrente--;
-    if (this._fila.length > 0 && this.corrente < this.max && this.ramOk()) {
-      const next = this._fila.shift();
-      next();
-    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.corrente--;
+      if (this._fila.length > 0 && this.corrente < this.max && this.ramOk()) {
+        const next = this._fila.shift();
+        next();
+      }
+    };
   }
 }

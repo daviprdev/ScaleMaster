@@ -20,6 +20,7 @@ export interface AdsPerfil {
   criadoEm: string;
   steps: unknown[];
   jobStatus: string;
+  jobKind: string;
 }
 
 export interface AdsLote {
@@ -28,6 +29,7 @@ export interface AdsLote {
   portalLink: string;
   linkSaas: string;
   linkSuite: string;
+  linkSticker: string | null;
   legendaSticker: string | null;
   nomeDestaque: string | null;
   bio: string | null;

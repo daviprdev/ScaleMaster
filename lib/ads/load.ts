@@ -72,6 +72,7 @@ interface JobRow {
   id: string;
   steps: unknown;
   status: string;
+  kind: string;
 }
 
 interface LoteRow {
@@ -80,6 +81,7 @@ interface LoteRow {
   portal_link: string;
   link_saas: string;
   link_suite: string;
+  link_sticker: string | null;
   legenda_sticker: string | null;
   nome_destaque: string | null;
   bio: string | null;
@@ -118,7 +120,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
 
   const { data: loteRows, error: loteErr } = await admin
     .from("ads_lotes")
-    .select("id, quantidade, portal_link, link_saas, link_suite, legenda_sticker, nome_destaque, bio, status, criado_em")
+    .select("id, quantidade, portal_link, link_saas, link_suite, link_sticker, legenda_sticker, nome_destaque, bio, status, criado_em")
     .eq("user_id", userId)
     .order("criado_em", { ascending: false })
     .limit(20);
@@ -149,7 +151,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
     if (jobIds.length > 0) {
       const { data: jRows, error: jErr } = await admin
         .from("emulator_jobs")
-        .select("id, steps, status")
+        .select("id, steps, status, kind")
         .in("id", jobIds);
       if (jErr && !isMissingSchemaError(jErr)) throw jErr;
       for (const j of (jRows ?? []) as JobRow[]) {
@@ -177,6 +179,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
           criadoEm: p.criado_em,
           steps: Array.isArray(job?.steps) ? (job.steps as unknown[]) : [],
           jobStatus: job?.status ?? "queued",
+          jobKind: job?.kind ?? "ads-conta",
         };
 
         contadores.total++;
@@ -205,6 +208,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
       portalLink: l.portal_link,
       linkSaas: l.link_saas,
       linkSuite: l.link_suite,
+      linkSticker: l.link_sticker,
       legendaSticker: l.legenda_sticker,
       nomeDestaque: l.nome_destaque,
       bio: l.bio,

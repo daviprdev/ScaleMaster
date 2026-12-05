@@ -32,10 +32,15 @@ export async function novaConta({
 }) {
   const {
     saasUrl, token, proxyPool, headless, xvfbDisplay,
-    nomeDestaque, linkSaas, linkSticker, legendaSticker,
-    bio, portalLink, codigoResgate,
-    mediaPerfil, mediaStory,
+    codigoResgate, mediaPerfil, mediaStory,
   } = config;
+
+  const portalLink = input.portalLink || config.portalLink;
+  const linkSaas = input.linkSaas || config.linkSaas;
+  const linkSticker = input.linkSticker || config.linkSticker || null;
+  const legendaSticker = input.legendaSticker || config.legendaSticker || null;
+  const nomeDestaque = input.nomeDestaque || config.nomeDestaque || null;
+  const bio = input.bio || config.bio || null;
 
   const profileDir = perfilDir(perfilId);
   const debugDir = join(profileDir, "debug");
