@@ -160,6 +160,16 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       !!document.querySelector('input[name="emailOrPhone"]')
     , 8000);
 
+    // Instagram SPA pode trocar o frame durante waitForSpa — verificar
+    try { await page.evaluate(() => true); } catch {
+      log("signup_frame", "Frame perdido — recarregando signup");
+      await page.goto("https://www.instagram.com/accounts/emailsignup/", {
+        waitUntil: "load", timeout: NAV_TIMEOUT,
+      });
+      await dismissCookieConsent(page);
+      await sleep(2000);
+    }
+
     if (isClassic) {
       log("signup_tipo", "Formulário clássico detectado");
       await fillClassic(page, { full, username, password, birthday, log });
@@ -470,7 +480,14 @@ async function fillMetaAccount(page, { full, username, password, birthday, log }
   let noNewCount = 0;
 
   for (let screen = 0; screen < 10; screen++) {
-    const screenText = await page.evaluate(() => document.body.innerText.slice(0, 200));
+    let screenText;
+    try {
+      screenText = await page.evaluate(() => document.body.innerText.slice(0, 200));
+    } catch {
+      log("meta_frame", "Frame perdido — esperando 2s");
+      await sleep(2000);
+      try { screenText = await page.evaluate(() => document.body.innerText.slice(0, 200)); } catch { break; }
+    }
     log("meta_tela", `[${screen}] ${screenText.slice(0, 100).replace(/\n/g, " ")}`);
 
     if (await checkCaptcha(page)) throw new Error("CAPTCHA");
