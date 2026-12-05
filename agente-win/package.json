@@ -1,0 +1,17 @@
+{
+  "name": "agente-win",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node supervisor.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "patchright": "^1.52.0",
+    "otplib": "^12.0.1"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.1"
+  }
+}
