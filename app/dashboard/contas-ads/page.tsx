@@ -15,8 +15,7 @@ import {
   Copy,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { AdsResponse, AdsAgent, AdsLote, AdsPerfil, AdsContadores } from "@/lib/ads/types";
-import { MOTIVOS_ALERTA } from "@/lib/ads/types";
+import type { AdsResponse, AdsContadores } from "@/lib/ads/types";
 import { LoteDialog } from "@/components/dashboard/ads/LoteDialog";
 import { AdsLogPanel } from "@/components/dashboard/ads/AdsLogPanel";
 import { AdsPerfilRow } from "@/components/dashboard/ads/AdsPerfilRow";
@@ -86,7 +85,7 @@ export default function ContasAdsPage() {
 
   const copiarComando = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText("cd %USERPROFILE%\\OneDrive\\Documentos\\ScaleMaster\\agente-adspower\nnode supervisor.mjs");
+      await navigator.clipboard.writeText("sudo systemctl start agente-vps-v2\nsudo journalctl -fu agente-vps-v2");
       setCmdCopiado(true);
       setTimeout(() => setCmdCopiado(false), 2000);
     } catch {}
@@ -137,8 +136,8 @@ export default function ContasAdsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-ink">Contas AdsPower</h1>
-          <p className="text-sm text-ink-3 mt-0.5">Criação e gerenciamento de contas pelo AdsPower</p>
+          <h1 className="text-2xl font-bold text-ink">Contas</h1>
+          <p className="text-sm text-ink-3 mt-0.5">Criação e montagem automática de contas</p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -172,7 +171,7 @@ export default function ContasAdsPage() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-ink">
-                  {agent ? (agent.hostname ?? "Agente AdsPower") : "Nenhum agente"}
+                  {agent ? (agent.hostname ?? "Agente VPS") : "Nenhum agente"}
                 </span>
                 {agent && (
                   <span className={cn(
@@ -214,9 +213,9 @@ export default function ContasAdsPage() {
           <div className="mt-3 p-4 rounded-xl bg-surface-hover space-y-2">
             <p className="text-xs text-ink-3 font-medium uppercase tracking-wide">Iniciar agente</p>
             <div className="space-y-1.5">
-              <code className="text-xs text-ink select-all block bg-surface px-3 py-2 rounded-lg font-mono">cd %USERPROFILE%\OneDrive\Documentos\ScaleMaster\agente-adspower</code>
+              <code className="text-xs text-ink select-all block bg-surface px-3 py-2 rounded-lg font-mono">sudo systemctl start agente-vps-v2</code>
               <div className="flex items-center gap-2">
-                <code className="text-xs text-ink select-all flex-1 bg-surface px-3 py-2 rounded-lg font-mono">node supervisor.mjs</code>
+                <code className="text-xs text-ink select-all flex-1 bg-surface px-3 py-2 rounded-lg font-mono">sudo journalctl -fu agente-vps-v2</code>
                 <button
                   onClick={copiarComando}
                   className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface transition-colors flex-shrink-0"
@@ -226,7 +225,7 @@ export default function ContasAdsPage() {
                 </button>
               </div>
             </div>
-            <p className="text-[11px] text-ink-3">Cole as duas linhas no terminal (CMD). O AdsPower precisa estar aberto.</p>
+            <p className="text-[11px] text-ink-3">Na VPS via SSH. O agente roda com Patchright + Xvfb.</p>
           </div>
         )}
       </div>
@@ -322,8 +321,6 @@ export default function ContasAdsPage() {
           agentId={agent.id}
           mediaStory={agent.media.story.length}
           mediaPerfil={agent.media.perfil.length}
-          availableProfiles={agent.adsProfiles ?? []}
-          usedProfileIds={lotes.flatMap((l) => l.perfis.map((p) => p.adsProfileId).filter((id): id is string => !!id))}
           onClose={() => setLoteOpen(false)}
           onCreated={() => { setLoteOpen(false); fetchData(); }}
         />
