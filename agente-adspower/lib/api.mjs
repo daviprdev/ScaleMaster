@@ -133,6 +133,33 @@ export async function apagarPerfil(userId) {
   return callPost("/api/v1/user/delete", { user_ids: [userId] });
 }
 
+const TZ_MAP = {
+  BR: { tz: "America/Sao_Paulo", lang: ["pt-BR", "pt"] },
+  US: { tz: "America/New_York", lang: ["en-US", "en"] },
+  GB: { tz: "Europe/London", lang: ["en-GB", "en"] },
+  DE: { tz: "Europe/Berlin", lang: ["de-DE", "de"] },
+  FR: { tz: "Europe/Paris", lang: ["fr-FR", "fr"] },
+  ES: { tz: "Europe/Madrid", lang: ["es-ES", "es"] },
+  PT: { tz: "Europe/Lisbon", lang: ["pt-PT", "pt"] },
+  IT: { tz: "Europe/Rome", lang: ["it-IT", "it"] },
+  AR: { tz: "America/Argentina/Buenos_Aires", lang: ["es-AR", "es"] },
+  MX: { tz: "America/Mexico_City", lang: ["es-MX", "es"] },
+  CO: { tz: "America/Bogota", lang: ["es-CO", "es"] },
+  CL: { tz: "America/Santiago", lang: ["es-CL", "es"] },
+};
+
+export async function atualizarFingerprint(userId, country) {
+  const cfg = TZ_MAP[country] || TZ_MAP.BR;
+  return callPost("/api/v1/user/update", {
+    user_id: userId,
+    fingerprint_config: { timezone: cfg.tz, language: cfg.lang },
+  });
+}
+
+export async function listarPerfisAtivos() {
+  return call("/api/v1/browser/local-active");
+}
+
 export async function checkAlive() {
   return call("/api/v1/user/list", { page: 1, page_size: 1 });
 }

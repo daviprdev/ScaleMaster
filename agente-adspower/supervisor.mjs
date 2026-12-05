@@ -14,16 +14,37 @@ import { totalmem } from "os";
 import { randomInt } from "crypto";
 import { createHash } from "crypto";
 import { novaConta } from "./fluxos/nova-conta.mjs";
-import { setApiKey, checkAlive, listarPerfis } from "./lib/api.mjs";
+import { setApiKey, checkAlive, listarPerfis, listarPerfisAtivos, fecharPerfil, apagarPerfil } from "./lib/api.mjs";
 
 const CONFIG_FILE = join(resolve("."), "config.json");
 const SESSAO_DIR = join(resolve("."), "sessoes");
 const LOG_FILE = join(resolve("."), "agente.log");
 
+function maskEmail(msg) {
+  return String(msg).replace(/\/\/[^/@]+@/g, "//***@");
+}
+
 function logFile(msg) {
   const ts = new Date().toISOString();
-  const line = `[${ts}] ${msg}\n`;
+  const line = `[${ts}] ${maskEmail(msg)}\n`;
   try { appendFileSync(LOG_FILE, line); } catch {}
+}
+
+async function bootCleanup() {
+  try {
+    const data = await listarPerfisAtivos();
+    const ativos = data?.list ?? data ?? [];
+    if (!ativos.length) return;
+    logFile(`Boot cleanup: ${ativos.length} perfil(s) ativo(s) sem job`);
+    for (const p of ativos) {
+      const userId = p.user_id || p.userId;
+      if (!userId) continue;
+      try { await fecharPerfil(userId); } catch {}
+      logFile(`Boot cleanup: fechou ${userId}`);
+    }
+  } catch (err) {
+    logFile(`Boot cleanup falhou: ${err.message}`);
+  }
 }
 
 function loadConfig() {
@@ -170,7 +191,7 @@ async function runJob(jobInfo) {
   const input = jobInfo.lote;
 
   const log = (etapa, detalhe) => {
-    const msg = `[${ts()}] [${jobId.slice(0, 8)}] ${etapa}: ${detalhe}`;
+    const msg = maskEmail(`[${ts()}] [${jobId.slice(0, 8)}] ${etapa}: ${detalhe}`);
     console.log(msg);
     logFile(msg);
   };
@@ -303,6 +324,8 @@ async function main() {
   console.log(`[supervisor] Story: ${MEDIA_STORY}`);
   console.log(`[supervisor] Perfil: ${MEDIA_PERFIL}`);
   console.log(`[supervisor] Sessões: ${SESSAO_DIR}`);
+
+  await bootCleanup();
 
   let consecutiveErrors = 0;
 

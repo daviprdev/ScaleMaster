@@ -3,14 +3,15 @@
  *
  * Ordem: senha → nascimento → nome completo → usuário.
  * Email vem do portal automaticamente. OTP por polling 1.5s / 180s.
+ * Ação obrigatória nunca em try/catch vazio — falha loga e conta.
  */
 import puppeteer from "puppeteer-core";
-import { readdir, writeFile, mkdir } from "fs/promises";
-import { join } from "path";
-import { abrirPerfil, fecharPerfil, apagarPerfil, atualizarRemark } from "../lib/api.mjs";
+import { readFile, readdir, writeFile, mkdir, stat } from "fs/promises";
+import { join, resolve, extname } from "path";
+import { abrirPerfil, fecharPerfil, apagarPerfil, atualizarRemark, atualizarFingerprint } from "../lib/api.mjs";
 import {
-  humanType, digitar, clickCenter, clickText, clickTextOrThrow, waitText,
-  enableFocusEmulation, dismissCookieConsent, waitForSpa, safeType,
+  digitar, clickCenter, clickText, clickTextOrThrow, waitText, safeType,
+  enableFocusEmulation, dismissCookieConsent, waitForSpa,
 } from "../lib/input.mjs";
 import {
   randomName, randomUsername, randomPassword, randomBirthday,
@@ -22,8 +23,35 @@ const D_MICRO = [80, 200];
 const D_SMALL = [200, 500];
 const D_MED   = [500, 1200];
 const D_NAV   = [800, 1500];
+const USADOS_PATH = join(resolve("."), "midias", "usados.json");
 
-// ── helpers de formulário ──────────────────────────────────────
+// ── helpers genéricos ─────────────────────────────────────────
+
+function maskEmail(msg) {
+  return String(msg).replace(/\/\/[^/@]+@/g, "//***@");
+}
+
+function imageDimensions(buf) {
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf[0] === 0xFF && buf[1] === 0xD8) {
+    let off = 2;
+    while (off < buf.length - 9) {
+      if (buf[off] !== 0xFF) { off++; continue; }
+      const marker = buf[off + 1];
+      if (marker === 0xC0 || marker === 0xC2) {
+        return { height: buf.readUInt16BE(off + 5), width: buf.readUInt16BE(off + 7) };
+      }
+      if (marker === 0xD9 || marker === 0xDA) break;
+      const len = buf.readUInt16BE(off + 2);
+      off += 2 + len;
+    }
+  }
+  return null;
+}
+
+// ── helpers de formulário ─────────────────────────────────────
 
 async function getVisibleInputs(page) {
   return page.evaluate(() => {
@@ -90,8 +118,18 @@ async function checkPageError(page) {
     if (/(?:isn.t available|já.*uso|taken|not available|indisponível).*username/i.test(t)) return "USERNAME_TAKEN";
     if (/password.*(?:too easy|fraca|weak|short|simples|fácil)/i.test(t)) return "PASSWORD_WEAK";
     if (/(?:too easy|fraca|weak|short|simples|fácil).*password/i.test(t)) return "PASSWORD_WEAK";
+    if (/email.*(?:already|já.*uso|em uso|taken|registered|cadastrad)/i.test(t)) return "EMAIL_EM_USO";
+    if (/(?:already|já.*uso|em uso|taken|registered|cadastrad).*email/i.test(t)) return "EMAIL_EM_USO";
     return null;
   });
+}
+
+function inputSelector(info) {
+  if (info.id) return `input#${info.id}`;
+  if (info.name) return `input[name="${info.name}"]`;
+  if (info.type === "password") return 'input[type="password"]';
+  if (info.ariaLabel) return `input[aria-label="${info.ariaLabel}"]`;
+  return null;
 }
 
 // ── detecção de selects de nascimento ──────────────────────────
@@ -129,6 +167,8 @@ async function portalSetup(portalPage, codigoResgate, log) {
       const submitBtn = await portalPage.$('button[type="submit"], input[type="submit"]');
       if (submitBtn) await submitBtn.click();
       await sleep(2000);
+    } else {
+      log("portal_codigo_input", "Campo de código não encontrado");
     }
   }
   if (await clickText(portalPage, /Continue to Inbox/i)) {
@@ -157,14 +197,18 @@ async function portalLerOTP(portalPage) {
   });
 }
 
-// ── fluxo de preenchimento ────────────────────────────────────
+// ── preenchimento ─────────────────────────────────────────────
 
-function inputSelector(info) {
-  if (info.id) return `input#${info.id}`;
-  if (info.name) return `input[name="${info.name}"]`;
-  if (info.type === "password") return 'input[type="password"]';
-  if (info.ariaLabel) return `input[aria-label="${info.ariaLabel}"]`;
-  return null;
+async function digitarVerificado(page, el, texto, log, label) {
+  await digitar(page, el, texto);
+  const lido = await el.evaluate(e => e.value);
+  if (lido !== texto) {
+    log("digitar_retry", `${label}: "${lido}" ≠ "${texto.slice(0, 20)}" — retentando`);
+    await el.evaluate(e => { e.value = ""; });
+    await safeType(page, el, texto);
+    const lido2 = await el.evaluate(e => e.value);
+    if (lido2 !== texto) log("digitar_falha", `${label}: valor final "${lido2}"`);
+  }
 }
 
 async function fillClassic(page, { full, username, password, birthday, email, log }) {
@@ -172,59 +216,63 @@ async function fillClassic(page, { full, username, password, birthday, email, lo
 
   const emailEl = await page.$('input[name="emailOrPhone"]');
   if (emailEl) {
-    await digitar(page, emailEl, email);
-    log("classic_email", email.slice(0, 25));
+    await digitarVerificado(page, emailEl, email, log, "email");
+    log("classic_email", maskEmail(email.slice(0, 25)));
     await randomDelay(...D_MICRO);
   }
 
   const passEl = await page.$('input[name="password"]');
   if (passEl) {
-    await digitar(page, passEl, password);
+    await digitarVerificado(page, passEl, password, log, "password");
     log("classic_senha", "OK");
     await randomDelay(...D_MICRO);
   }
 
   const fullEl = await page.$('input[name="fullName"]');
   if (fullEl) {
-    await digitar(page, fullEl, full);
+    await digitarVerificado(page, fullEl, full, log, "fullname");
     log("classic_nome", full);
     await randomDelay(...D_MICRO);
   }
 
+  let currentUser = username;
   const userEl = await page.$('input[name="username"]');
   if (userEl) {
-    await digitar(page, userEl, username);
-    log("classic_usuario", username);
+    await digitarVerificado(page, userEl, currentUser, log, "username");
+    log("classic_usuario", currentUser);
     await randomDelay(...D_MICRO);
   }
 
   log("signup_submit", "Enviando formulário");
-  try { await clickCenter(page, 'button[type="submit"]'); } catch (err) { log("submit_falha", err.message); }
+  const submitBtn = await page.$('button[type="submit"]');
+  if (submitBtn) await submitBtn.click();
+  else log("submit_sem_btn", "button[type=submit] não encontrado");
   await randomDelay(...D_MED);
 
-  // Verificar erros de username/senha
   for (let retry = 0; retry < 5; retry++) {
     const err = await checkPageError(page);
     if (!err) break;
-    if (err === "USERNAME_TAKEN") {
+    if (err === "USERNAME_TAKEN" && userEl) {
       const { nome, sobrenome } = randomName();
-      const novoUser = randomUsername(nome, sobrenome);
-      log("classic_username_retry", `${username} em uso → ${novoUser}`);
-      if (userEl) await digitar(page, userEl, novoUser);
+      currentUser = randomUsername(nome, sobrenome);
+      log("classic_username_retry", `em uso → ${currentUser}`);
+      await digitarVerificado(page, userEl, currentUser, log, "username");
       await randomDelay(...D_MICRO);
-      try { await clickCenter(page, 'button[type="submit"]'); } catch {}
+      if (submitBtn) await submitBtn.click();
       await randomDelay(...D_MED);
-    } else if (err === "PASSWORD_WEAK") {
+    } else if (err === "PASSWORD_WEAK" && passEl) {
       const novaSenha = randomPassword();
-      log("classic_senha_retry", "Senha fraca — regenerando");
-      if (passEl) await digitar(page, passEl, novaSenha);
+      log("classic_senha_retry", "fraca — regenerando");
+      await digitarVerificado(page, passEl, novaSenha, log, "password");
       await randomDelay(...D_MICRO);
-      try { await clickCenter(page, 'button[type="submit"]'); } catch {}
+      if (submitBtn) await submitBtn.click();
       await randomDelay(...D_MED);
+    } else if (err === "EMAIL_EM_USO") {
+      log("classic_email_em_uso", email);
+      throw new Error("EMAIL_EM_USO");
     } else break;
   }
 
-  // Tela de nascimento
   await sleep(1500);
   const bdSelects = await findBirthdaySelects(page);
   if (bdSelects) {
@@ -239,7 +287,7 @@ async function fillClassic(page, { full, username, password, birthday, email, lo
     await randomDelay(...D_MED);
   }
 
-  return username;
+  return currentUser;
 }
 
 async function fillMetaAccount(page, { full, username, password, birthday, email, log }) {
@@ -265,7 +313,7 @@ async function fillMetaAccount(page, { full, username, password, birthday, email
     const otpField = await page.$('input[name="confirmationCode"], input[name="email_confirmation_code"], input[name="code"]');
     if (otpField) { log("meta_done", "Tela de OTP alcançada"); break; }
 
-    // Tela de nascimento (selects)
+    // Tela de nascimento
     if (!filled.has("birthday")) {
       const bdSelects = await findBirthdaySelects(page);
       if (bdSelects) {
@@ -302,8 +350,8 @@ async function fillMetaAccount(page, { full, username, password, birthday, email
           const sel = inputSelector(info);
           const el = sel ? await page.$(sel) : null;
           if (el) {
-            log("meta_preencher", `email: ${email.slice(0, 25)} (${sel})`);
-            await digitar(page, el, email);
+            log("meta_preencher", `email: ${maskEmail(email.slice(0, 25))} (${sel})`);
+            await digitarVerificado(page, el, email, log, "email");
             filled.add("email");
             didFill = true;
             await randomDelay(...D_MICRO);
@@ -320,8 +368,8 @@ async function fillMetaAccount(page, { full, username, password, birthday, email
           const sel = inputSelector(info);
           const el = sel ? await page.$(sel) : null;
           if (el) {
-            log("meta_preencher", `email: ${email.slice(0, 25)} (${sel})`);
-            await digitar(page, el, email);
+            log("meta_preencher", `email: ${maskEmail(email.slice(0, 25))} (${sel})`);
+            await digitarVerificado(page, el, email, log, "email");
             filled.add("email");
             didFill = true;
             await randomDelay(...D_MICRO);
@@ -352,7 +400,7 @@ async function fillMetaAccount(page, { full, username, password, birthday, email
       if (!el) continue;
 
       log("meta_preencher", `${label}: ${fillValue.slice(0, 25)} (${sel})`);
-      await digitar(page, el, fillValue);
+      await digitarVerificado(page, el, fillValue, log, label);
       filled.add(label);
       didFill = true;
       noNewCount = 0;
@@ -376,6 +424,9 @@ async function fillMetaAccount(page, { full, username, password, birthday, email
         filled.delete("password");
         currentPassword = randomPassword();
         log("meta_senha_retry", "fraca — regenerando");
+      } else if (err === "EMAIL_EM_USO") {
+        log("meta_email_em_uso", maskEmail(email));
+        throw new Error("EMAIL_EM_USO");
       }
     } else {
       noNewCount++;
@@ -390,11 +441,59 @@ async function fillMetaAccount(page, { full, username, password, birthday, email
   return currentUsername;
 }
 
+// ── midias ────────────────────────────────────────────────────
+
+let _usados = null;
+
+async function loadUsados() {
+  if (_usados) return _usados;
+  try {
+    const data = await readFile(USADOS_PATH, "utf-8");
+    _usados = new Set(JSON.parse(data));
+  } catch {
+    _usados = new Set();
+  }
+  return _usados;
+}
+
+async function saveUsados() {
+  if (!_usados) return;
+  await mkdir(join(resolve("."), "midias"), { recursive: true });
+  await writeFile(USADOS_PATH, JSON.stringify([..._usados], null, 2));
+}
+
+async function pickMedia(dir, requireDimension) {
+  if (!dir) return null;
+  const usados = await loadUsados();
+  let files;
+  try {
+    files = (await readdir(dir)).filter(f => /\.(jpg|jpeg|png|mp4|webp)$/i.test(f)).sort();
+  } catch { return null; }
+
+  for (const f of files) {
+    const full = join(dir, f);
+    if (usados.has(full)) continue;
+
+    if (requireDimension && /\.(jpg|jpeg|png|webp)$/i.test(f)) {
+      const buf = await readFile(full);
+      const dim = imageDimensions(buf);
+      if (!dim || dim.width !== 1080 || dim.height !== 1920) continue;
+    }
+
+    usados.add(full);
+    await saveUsados();
+    return full;
+  }
+  return null;
+}
+
 // ── fluxo principal ───────────────────────────────────────────
 
-export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDirs, log, onStatus, waitContinue, waitOtp }) {
+export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDirs, log: rawLog, onStatus, waitContinue, waitOtp }) {
   const { proxy, portalLink, codigoResgate, linkSaas, linkSuite, linkSticker, legendaSticker, nomeDestaque, bio } = input;
   let browser = null;
+
+  const log = (etapa, msg) => rawLog(etapa, maskEmail(String(msg)));
 
   const cleanup = async () => {
     try { if (browser) browser.disconnect(); } catch {}
@@ -406,6 +505,13 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     // 1. Abrir perfil
     log("abrir_perfil", `Abrindo perfil ${adsProfileId}`);
     onStatus("criando", null, adsProfileId);
+
+    // Fingerprint por país
+    if (proxy?.country) {
+      await atualizarFingerprint(adsProfileId, proxy.country);
+      log("fingerprint", `timezone/locale para ${proxy.country}`);
+    }
+
     const launched = await abrirPerfil(adsProfileId);
     const wsUrl = launched.ws?.puppeteer;
     if (!wsUrl) throw new Error("ws.puppeteer não retornado");
@@ -422,6 +528,10 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       await page.goto("https://ipinfo.io/json", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
       await sleep(500);
       const ipData = await page.evaluate(() => { try { return JSON.parse(document.body.innerText); } catch { return {}; } });
+      if (typeof globalThis.__myPublicIp === "string" && ipData.ip === globalThis.__myPublicIp) {
+        log("proxy_proprio", `IP é o próprio PC: ${ipData.ip}`);
+        onStatus("caida", "PROXY_PROPRIO_IP"); await cleanup(); return;
+      }
       if (ipData.ip !== proxy.host) {
         log("proxy_errada", `IP real ${ipData.ip} ≠ esperado ${proxy.host}`);
         onStatus("caida", "PROXY_FORA"); await cleanup(); return;
@@ -429,10 +539,6 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       if (proxy.country && ipData.country !== proxy.country) {
         log("proxy_pais", `País ${ipData.country} ≠ esperado ${proxy.country}`);
         onStatus("caida", "PROXY_PAIS"); await cleanup(); return;
-      }
-      if (typeof globalThis.__myPublicIp === "string" && ipData.ip === globalThis.__myPublicIp) {
-        log("proxy_proprio", `IP é o próprio PC: ${ipData.ip}`);
-        onStatus("caida", "PROXY_PROPRIO_IP"); await cleanup(); return;
       }
       log("proxy_ok", `IP: ${ipData.ip}, País: ${ipData.country}`);
     } else {
@@ -480,13 +586,10 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     const portalEmail = await portalLerEmail(portalPage);
     if (!portalEmail) {
       log("portal_sem_email", "Não encontrou email no portal");
-      onStatus("caida", "PORTAL_SEM_EMAIL");
-      await cleanup();
-      return;
+      onStatus("caida", "PORTAL_SEM_EMAIL"); await cleanup(); return;
     }
-    log("portal_email", portalEmail);
+    log("portal_email", maskEmail(portalEmail));
 
-    // Voltar para aba do IG
     await page.bringToFront();
 
     // Gerar dados
@@ -531,7 +634,7 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     await page.bringToFront();
     const otpInput = await page.$('input[name="confirmationCode"], input[name="email_confirmation_code"], input[name="code"]');
     if (otpInput) {
-      await digitar(page, otpInput, otpCode);
+      await digitarVerificado(page, otpInput, otpCode, log, "otp");
       await randomDelay(...D_SMALL);
       const btn = await clickNextButton(page);
       log("otp_submit", btn || "submetido");
@@ -546,7 +649,7 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       onStatus("caida", "CAPTCHA"); await cleanup(); return;
     }
 
-    // 10. Conta criada — ler @ e email da conta
+    // 10. Conta criada — ler @ e email
     log("conta_criada", "Lendo @ e email da conta");
     await sleep(2000);
     await page.goto("https://www.instagram.com/accounts/edit/", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
@@ -562,14 +665,13 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
       const input = document.querySelector('input[name="email"], input[type="email"]');
       return input?.value ?? "";
     });
-    log("email_conta", realEmail || portalEmail);
+    log("email_conta", maskEmail(realEmail || portalEmail));
 
     const remark = `@${finalUsername} | ${realEmail || portalEmail} | ${password}`;
     try { await atualizarRemark(adsProfileId, remark); log("remark", "OK"); } catch (err) { log("remark_falha", err.message); }
 
     onStatus("convite", null, adsProfileId, finalUsername);
 
-    // Fechar portal
     try { await portalPage.close(); } catch {}
 
     // Disconnect para o convite
@@ -598,11 +700,11 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     log("aceitar_convite", "Abrindo developers.facebook.com");
     await page2.goto("https://developers.facebook.com", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
-    if (!(await clickText(page2, /Settings/i))) log("convite_settings", "Settings não encontrado");
+    if (!(await clickText(page2, "Settings", { exato: true }))) log("convite_settings", "Settings não encontrado");
     await randomDelay(...D_SMALL);
     if (!(await clickText(page2, /Tester|Test/i))) log("convite_tester", "Tester não encontrado");
     await randomDelay(...D_SMALL);
-    if (!(await clickText(page2, /Accept|Aceitar/i))) log("convite_accept", "Accept não encontrado");
+    if (!(await clickText(page2, /^Accept$|^Aceitar$/i))) log("convite_accept", "Accept não encontrado");
     await randomDelay(...D_MED);
 
     // 14. Link SaaS: "Continuar com Instagram"
@@ -613,129 +715,178 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     await randomDelay(...D_NAV);
 
     for (let tentativa = 0; tentativa < 4; tentativa++) {
-      try {
-        if (!(await clickText(saasPage, /Continuar com Instagram/i))) {
-          log("profissional_btn", `Tentativa ${tentativa + 1}: botão não encontrado`);
-          await randomDelay(...D_MED);
-          continue;
-        }
+      const clicou = await clickText(saasPage, "Continuar com Instagram", { exato: true });
+      if (!clicou) {
+        log("profissional_btn", `Tentativa ${tentativa + 1}: botão não encontrado`);
         await randomDelay(...D_MED);
-        await clickText(saasPage, /Continuar|Continue/i);
-        await randomDelay(...D_SMALL);
-        await clickText(saasPage, /Criador|Creator/i);
-        await randomDelay(...D_MICRO);
-        await clickText(saasPage, /Avançar|Next/i);
-        await randomDelay(...D_SMALL);
-        await clickText(saasPage, /Avançar|Next/i);
-        await randomDelay(...D_SMALL);
-        await clickText(saasPage, /Blog pessoal|Personal blog/i);
-        await randomDelay(...D_MICRO);
-        await clickText(saasPage, /Avançar|Next/i);
-        await randomDelay(...D_SMALL);
-        await clickText(saasPage, /Continuar|Continue/i);
-        await randomDelay(...D_SMALL);
-        await clickText(saasPage, /Concluir|Done/i);
-        await randomDelay(...D_MED);
-        await clickText(saasPage, /Continuar|Continue/i);
-        await randomDelay(...D_SMALL);
-        await clickText(saasPage, /Salvar|Save/i);
-        break;
-      } catch {
-        log("profissional_tentativa", `Tentativa ${tentativa + 1} falhou`);
-        if (tentativa >= 3) break;
-        await randomDelay(...D_MED);
+        continue;
       }
+      await randomDelay(...D_MED);
+      await clickText(saasPage, "Continuar", { exato: true });
+      await randomDelay(...D_SMALL);
+      await clickText(saasPage, /^Criador$|^Creator$/i);
+      await randomDelay(...D_MICRO);
+      await clickText(saasPage, /^Avançar$|^Next$/i);
+      await randomDelay(...D_SMALL);
+      await clickText(saasPage, /^Avançar$|^Next$/i);
+      await randomDelay(...D_SMALL);
+      await clickText(saasPage, /Blog pessoal|Personal blog/i);
+      await randomDelay(...D_MICRO);
+      await clickText(saasPage, /^Avançar$|^Next$/i);
+      await randomDelay(...D_SMALL);
+      await clickText(saasPage, "Continuar", { exato: true });
+      await randomDelay(...D_SMALL);
+      await clickText(saasPage, /^Concluir$|^Done$/i);
+      await randomDelay(...D_MED);
+      await clickText(saasPage, "Continuar", { exato: true });
+      await randomDelay(...D_SMALL);
+      await clickText(saasPage, /^Salvar$|^Save$/i);
+      break;
     }
 
-    const saasOk = await waitText(saasPage, /Conta conectada|conectada com sucesso|Continuar com Instagram/i, 10_000);
+    const saasOk = await waitText(saasPage, /Conta conectada|conectada com sucesso/i, 10_000);
     if (!saasOk) {
       log("profissional_falhou", "SaaS não confirmou conexão");
-      onStatus("caida", "SAAS_NAO_CONFIRMOU");
-      await cleanup(); return;
+      onStatus("caida", "SAAS_NAO_CONFIRMOU"); await cleanup(); return;
     }
     log("profissional_ok", "Conta conectada no SaaS");
     onStatus("conectando");
 
-    // 15. Link Suite: Aceitar
+    // 15. Link Suite
     log("link_suite", "Abrindo link Suite");
     const suitePage = await browser.newPage();
     await enableFocusEmulation(suitePage);
     await suitePage.goto(linkSuite, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
-    await clickText(suitePage, /Aceitar|Accept/i);
+    await clickText(suitePage, /^Aceitar$|^Accept$/i);
     await randomDelay(...D_SMALL);
-    await clickText(suitePage, /Bloquear|Block/i);
+    await clickText(suitePage, /^Bloquear$|^Block$/i);
     await randomDelay(...D_SMALL);
     await clickText(suitePage, /Close|Fechar|×/i);
     await randomDelay(...D_SMALL);
 
-    // 16. Upload de story
+    // 16. Upload de story (1080x1920 obrigatório para imagem)
     log("upload_story", "Create story + upload");
     await clickText(suitePage, /Create story|Criar story/i);
     await randomDelay(...D_MED);
 
-    const storyFile = await pickMedia(mediaDirs?.story);
-    if (storyFile) {
-      const fileInput = await suitePage.$('input[type="file"]');
-      if (fileInput) {
-        await fileInput.evaluate((el) => { el.style.display = "block"; });
-        await fileInput.setInputFiles(storyFile);
-        log("story_upload", storyFile);
-      } else {
-        log("story_upload_falha", "input[type=file] não encontrado");
-      }
+    const storyFile = await pickMedia(mediaDirs?.story, true);
+    if (!storyFile) {
+      log("story_sem_midia", "Nenhuma mídia 1080x1920 disponível");
+      onStatus("caida", "STORY_DIMENSAO"); await cleanup(); return;
     }
+
+    // Esperar input[type=file] até 10s
+    let fileInput = null;
+    const fileDeadline = Date.now() + 10_000;
+    while (Date.now() < fileDeadline) {
+      fileInput = await suitePage.$('input[type="file"]');
+      if (fileInput) break;
+      await sleep(500);
+    }
+    if (!fileInput) {
+      log("story_sem_input", "input[type=file] não apareceu em 10s");
+      onStatus("caida", "STORY_SEM_INPUT"); await cleanup(); return;
+    }
+    await fileInput.evaluate(el => { el.style.display = "block"; });
+    await fileInput.setInputFiles(storyFile);
+    log("story_upload", storyFile);
+
+    // Esperar miniatura (imagem carregada)
+    const thumbOk = await waitForSpa(suitePage, () =>
+      !!document.querySelector('img[src*="blob:"], img[src*="data:"], video, canvas')
+    , 15000);
+    if (!thumbOk) log("story_thumb", "Miniatura não detectada (seguindo)");
     await randomDelay(...D_MED);
 
-    // 17. Sticker de link — usa linkSticker, não linkSaas
+    // 17. Sticker de link
     const stickerUrl = linkSticker || linkSaas;
-    log("sticker_link", `Adicionando sticker de link: ${stickerUrl.slice(0, 40)}`);
-    if (await clickText(suitePage, /Edit|Editar/i)) {
+    log("sticker_link", `Adicionando sticker: ${stickerUrl.slice(0, 40)}`);
+
+    let stickerAberto = false;
+    if (await clickText(suitePage, /^Edit$|^Editar$/i)) {
       await randomDelay(...D_SMALL);
-      await clickText(suitePage, /More stickers|Mais adesivos/i);
-      await randomDelay(...D_SMALL);
-      await clickText(suitePage, "Link", { exato: true });
-      await randomDelay(...D_SMALL);
-      const linkInput = await suitePage.$('input[placeholder*="URL"], input[placeholder*="link"], input[type="url"]');
-      if (linkInput) { await digitar(suitePage, linkInput, stickerUrl); }
-      if (legendaSticker) {
-        const labelInput = await suitePage.$('input[placeholder*="label"], input[placeholder*="legenda"], input[placeholder*="Personalizar"]');
-        if (labelInput) { await digitar(suitePage, labelInput, legendaSticker); }
+      if (await clickText(suitePage, /More stickers|Mais adesivos/i)) {
+        await randomDelay(...D_SMALL);
+        if (await clickText(suitePage, "Link", { exato: true })) {
+          stickerAberto = true;
+        }
       }
-      await randomDelay(...D_SMALL);
-      await clickText(suitePage, /Apply|Aplicar/i);
-      await randomDelay(...D_MED);
     }
 
-    await clickText(suitePage, /Share|Compartilhar/i);
+    if (!stickerAberto) {
+      log("sticker_card", "Card não abriu — procurando sticker na imagem");
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        if (await clickText(suitePage, "Link", { exato: true })) { stickerAberto = true; break; }
+        await sleep(500);
+      }
+    }
+
+    if (stickerAberto) {
+      await randomDelay(...D_SMALL);
+      const linkInput = await suitePage.$('input[placeholder*="URL"], input[placeholder*="link"], input[type="url"]');
+      if (linkInput) await digitarVerificado(suitePage, linkInput, stickerUrl, log, "sticker_url");
+      if (legendaSticker) {
+        const labelInput = await suitePage.$('input[placeholder*="label"], input[placeholder*="legenda"], input[placeholder*="Personalizar"]');
+        if (labelInput) await digitarVerificado(suitePage, labelInput, legendaSticker, log, "sticker_legenda");
+      }
+      await randomDelay(...D_SMALL);
+      await clickText(suitePage, /^Apply$|^Aplicar$/i);
+      await randomDelay(...D_MED);
+    } else {
+      log("sticker_falha", "Sticker de link não encontrado");
+    }
+
+    if (!(await clickText(suitePage, /^Share$|^Compartilhar$/i))) {
+      log("story_share_falha", "Botão Share não encontrado");
+    }
     await randomDelay(...D_NAV);
     log("story_postado", "Story compartilhado");
 
-    // 18. Editar perfil
-    log("editar_perfil", "Configurando perfil");
-    await suitePage.close();
-    const igPage = (await browser.pages()).find(p => p.url().includes("instagram.com")) || (await browser.pages())[0] || await browser.newPage();
-    await enableFocusEmulation(igPage);
-    await igPage.goto("https://www.instagram.com/accounts/edit/", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
+    // 18. Arquivar e baixar (obrigatório)
+    log("arquivar", "Configurando arquivamento");
+    const igEditPage = (await browser.pages()).find(p => p.url().includes("instagram.com")) || await browser.newPage();
+    await enableFocusEmulation(igEditPage);
+    await igEditPage.goto("https://www.instagram.com/accounts/edit/", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
+
+    const arquivarOk = await clickText(igEditPage, /Arquivar e baixar|Archive and download/i);
+    if (!arquivarOk) {
+      log("arquivar_falha", "Texto 'Arquivar e baixar' não encontrado");
+      onStatus("caida", "ARQUIVAR_FALHOU"); await cleanup(); return;
+    }
+    await randomDelay(...D_SMALL);
+
+    // Alternar switch 3x (on, off, on) com 500ms entre cada
+    for (let i = 0; i < 3; i++) {
+      const sw = await igEditPage.$('[role="switch"], input[type="checkbox"], [class*="switch"]');
+      if (!sw) {
+        log("arquivar_switch", "Switch não encontrado");
+        onStatus("caida", "ARQUIVAR_FALHOU"); await cleanup(); return;
+      }
+      await sw.click();
+      await sleep(500);
+    }
+    log("arquivar_ok", "Switch alternado 3x");
 
     // 19. Destaque
     if (nomeDestaque) {
       log("destaque", `Criando destaque: ${nomeDestaque}`);
-      await igPage.goto(`https://www.instagram.com/${finalUsername}/`, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
+      await igEditPage.goto(`https://www.instagram.com/${finalUsername}/`, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
       await randomDelay(...D_NAV);
-      if (await clickText(igPage, /\+ Novo|New|highlight/i)) {
+      if (await clickText(igEditPage, /\+ Novo|New|highlight/i)) {
         await randomDelay(...D_SMALL);
-        const hNameInput = await igPage.$('input[placeholder*="nome"], input[placeholder*="Name"]');
-        if (hNameInput) await digitar(igPage, hNameInput, nomeDestaque);
-        await clickText(igPage, /Avançar|Next/i);
+        const hNameInput = await igEditPage.$('input[placeholder*="nome"], input[placeholder*="Name"]');
+        if (hNameInput) await digitarVerificado(igEditPage, hNameInput, nomeDestaque, log, "destaque_nome");
+        await clickText(igEditPage, /^Avançar$|^Next$/i);
         await randomDelay(...D_SMALL);
-        const storyItem = await igPage.$('[role="checkbox"], [role="option"], img[alt*="story"]');
+        const storyItem = await igEditPage.$('[role="checkbox"], [role="option"], img[alt*="story"]');
         if (storyItem) await storyItem.click();
         await randomDelay(...D_MICRO);
-        await clickText(igPage, /Avançar|Next/i);
+        await clickText(igEditPage, /^Avançar$|^Next$/i);
         await randomDelay(...D_SMALL);
-        await clickText(igPage, /Concluir|Done/i);
+        await clickText(igEditPage, /^Concluir$|^Done$/i);
         await randomDelay(...D_MED);
       } else {
         log("destaque_btn", "Botão de destaque não encontrado");
@@ -744,40 +895,47 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
 
     // 20. Foto de perfil + bio
     log("foto_bio", "Foto de perfil e bio");
-    await igPage.goto("https://www.instagram.com/accounts/edit/", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
+    await igEditPage.goto("https://www.instagram.com/accounts/edit/", { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await randomDelay(...D_NAV);
 
-    const perfilFile = await pickMedia(mediaDirs?.perfil);
+    const perfilFile = await pickMedia(mediaDirs?.perfil, false);
     if (perfilFile) {
-      const avatarInput = await igPage.$('input[type="file"][accept*="image"]');
+      const avatarInput = await igEditPage.$('input[type="file"][accept*="image"]');
       if (avatarInput) {
-        await avatarInput.evaluate((el) => { el.style.display = "block"; });
+        await avatarInput.evaluate(el => { el.style.display = "block"; });
         await avatarInput.setInputFiles(perfilFile);
         log("foto_upload", perfilFile);
         await randomDelay(...D_MED);
       }
     }
     if (bio) {
-      const bioField = await igPage.$('textarea[name="biography"], textarea[id*="bio"]');
-      if (bioField) { await bioField.click({ clickCount: 3 }); await humanType(igPage, bio); await randomDelay(...D_SMALL); }
+      const bioField = await igEditPage.$('textarea[name="biography"], textarea[id*="bio"]');
+      if (bioField) {
+        await bioField.click();
+        await igEditPage.keyboard.down("Control");
+        await igEditPage.keyboard.press("a");
+        await igEditPage.keyboard.up("Control");
+        await igEditPage.keyboard.press("Backspace");
+        await sleep(200);
+        await igEditPage.keyboard.type(bio, { delay: 25 + Math.floor(Math.random() * 20) });
+        await randomDelay(...D_SMALL);
+      }
     }
-    await clickText(igPage, /Salvar|Save/i);
+    await clickText(igEditPage, /^Salvar$|^Save$/i);
     await randomDelay(...D_MED);
 
-    // 21. Exportar cookies → disconnect → fechar → apagar perfil
+    // 21. Exportar cookies (todos, via CDP)
     log("sessao", "Exportando cookies");
-    try {
-      const cookies = await igPage.cookies();
-      await mkdir(sessaoDir, { recursive: true });
-      const sessaoPath = join(sessaoDir, `${jobId}.json`);
-      await writeFile(sessaoPath, JSON.stringify(cookies, null, 2), { mode: 0o600 });
-      log("sessao_ok", sessaoPath);
-      onStatus("conectada");
-    } catch (err) {
-      log("sessao_falha", err.message);
-      onStatus("caida", "SESSAO_NAO_EXPORTADA");
-    }
+    const cdpClient = await igEditPage.createCDPSession();
+    const { cookies } = await cdpClient.send("Network.getAllCookies");
+    await cdpClient.detach();
+    await mkdir(sessaoDir, { recursive: true });
+    const sessaoPath = join(sessaoDir, `${jobId}.json`);
+    await writeFile(sessaoPath, JSON.stringify(cookies, null, 2), { mode: 0o600 });
+    log("sessao_ok", sessaoPath);
+    onStatus("conectada");
 
+    // 22. Cleanup final: disconnect → fechar → apagar
     try { browser.disconnect(); } catch {}
     browser = null;
     try { await fecharPerfil(adsProfileId); } catch {}
@@ -788,20 +946,4 @@ export async function novaConta({ jobId, adsProfileId, input, sessaoDir, mediaDi
     onStatus("caida", err.message.slice(0, 200));
     await cleanup();
   }
-}
-
-// ── utilitários ───────────────────────────────────────────────
-
-const usedFiles = new Set();
-
-async function pickMedia(dir) {
-  if (!dir) return null;
-  try {
-    const files = (await readdir(dir)).filter((f) => /\.(jpg|jpeg|png|mp4|webp)$/i.test(f)).sort();
-    for (const f of files) {
-      const full = join(dir, f);
-      if (!usedFiles.has(full)) { usedFiles.add(full); return full; }
-    }
-  } catch {}
-  return null;
 }

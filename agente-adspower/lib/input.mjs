@@ -5,25 +5,6 @@ import { randomInt } from "crypto";
 
 const escapar = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export async function humanType(page, text) {
-  const client = await page.createCDPSession();
-  for (const ch of text) {
-    await client.send("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      text: ch,
-      key: ch,
-      code: `Key${ch.toUpperCase()}`,
-      unmodifiedText: ch,
-    });
-    await client.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: ch,
-      code: `Key${ch.toUpperCase()}`,
-    });
-    await new Promise((r) => setTimeout(r, randomInt(15, 46)));
-  }
-  await client.detach();
-}
 
 export async function digitar(page, el, texto) {
   await el.click({ clickCount: 3 });
