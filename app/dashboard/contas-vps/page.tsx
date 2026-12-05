@@ -7,19 +7,18 @@ import {
   Loader2,
   AlertCircle,
   Users,
-  UserPlus,
   CheckCircle2,
-  XCircle,
-  Link2,
   RefreshCw,
   Copy,
+  RotateCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AdsResponse, AdsContadores } from "@/lib/ads/types";
 import { VpsLoteDialog } from "@/components/dashboard/vps/VpsLoteDialog";
+import { ProgressoContasCard } from "@/components/dashboard/vps/ProgressoContasCard";
 import { AdsPerfilRow } from "@/components/dashboard/ads/AdsPerfilRow";
 
-const EMPTY_CONTADORES: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0 };
+const EMPTY_CONTADORES: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 };
 
 export default function ContasVpsPage() {
   const [data, setData] = useState<AdsResponse | null>(null);
@@ -93,14 +92,7 @@ export default function ContasVpsPage() {
   const agents = data?.agents ?? [];
   const lotes = data?.lotes ?? [];
   const agent = agents[0] ?? null;
-
-  const statCards = [
-    { label: "Total", value: contadores.total, icon: Users, color: "text-primary-2" },
-    { label: "Criadas", value: contadores.criadas, icon: CheckCircle2, color: "text-[var(--success)]" },
-    { label: "Convites", value: contadores.convites, icon: UserPlus, color: "text-[var(--warning)]" },
-    { label: "Conectadas", value: contadores.conectadas, icon: Link2, color: "text-[var(--success)]" },
-    { label: "Caídas", value: contadores.caidas, icon: XCircle, color: "text-[var(--danger)]" },
-  ];
+  const temLoteAtivo = lotes.some((l) => l.status === "pendente" || l.perfis.some((p) => ["fila", "criando", "conectando", "aguardando_otp", "convite"].includes(p.status)));
 
   if (loading) {
     return (
@@ -134,8 +126,8 @@ export default function ContasVpsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-ink">Contas VPS</h1>
-          <p className="text-sm text-ink-3 mt-0.5">Criação automática via Patchright na VPS</p>
+          <h1 className="text-2xl font-bold text-ink">Contas VPS — Contextos</h1>
+          <p className="text-sm text-ink-3 mt-0.5">Criação automática via Patchright (contextos persistentes)</p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -227,18 +219,8 @@ export default function ContasVpsPage() {
         )}
       </div>
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        {statCards.map((s) => (
-          <div key={s.label} className="rounded-2xl border border-line bg-surface p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <s.icon size={16} className={s.color} />
-              <span className="text-xs text-ink-3 uppercase tracking-wide">{s.label}</span>
-            </div>
-            <p className="text-2xl font-bold text-ink">{s.value}</p>
-          </div>
-        ))}
-      </div>
+      {/* Card de progresso */}
+      <ProgressoContasCard contadores={contadores} temLoteAtivo={temLoteAtivo} />
 
       {/* Lotes */}
       {lotes.map((lote) => (
@@ -263,31 +245,47 @@ export default function ContasVpsPage() {
           </div>
           <div className="divide-y divide-line">
             {lote.perfis.map((perfil) => (
-              <AdsPerfilRow
-                key={perfil.id}
-                perfil={perfil}
-                onContinue={async () => {
-                  await fetch(`/api/ads/contas/${perfil.id}/continuar`, { method: "POST" });
-                  fetchData();
-                }}
-                onSubmitOtp={async (otp: string) => {
-                  const res = await fetch(`/api/ads/contas/${perfil.id}/continuar`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ otp }),
-                  });
-                  if (!res.ok) {
-                    const d = await res.json().catch(() => ({}));
-                    alert((d as Record<string, string>).error || "Erro ao enviar OTP");
-                    return;
-                  }
-                  fetchData();
-                }}
-                onRemove={async () => {
-                  await fetch(`/api/ads/contas/${perfil.id}`, { method: "DELETE" });
-                  fetchData();
-                }}
-              />
+              <div key={perfil.id} className="flex items-center">
+                <div className="flex-1">
+                  <AdsPerfilRow
+                    perfil={perfil}
+                    onContinue={async () => {
+                      await fetch(`/api/ads/contas/${perfil.id}/continuar`, { method: "POST" });
+                      fetchData();
+                    }}
+                    onSubmitOtp={async (otp: string) => {
+                      const res = await fetch(`/api/ads/contas/${perfil.id}/continuar`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ otp }),
+                      });
+                      if (!res.ok) {
+                        const d = await res.json().catch(() => ({}));
+                        alert((d as Record<string, string>).error || "Erro ao enviar OTP");
+                        return;
+                      }
+                      fetchData();
+                    }}
+                    onRemove={async () => {
+                      await fetch(`/api/ads/contas/${perfil.id}`, { method: "DELETE" });
+                      fetchData();
+                    }}
+                  />
+                </div>
+                {(perfil.status === "caiu" || perfil.status === "bloqueada") && (
+                  <button
+                    onClick={async () => {
+                      await fetch(`/api/ads/contas/${perfil.id}/recriar`, { method: "POST" });
+                      fetchData();
+                    }}
+                    className="mr-4 flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-[var(--warning)] hover:bg-[var(--warning-soft)] transition-colors flex-shrink-0"
+                    title="Enfileirar conta nova mantendo histórico"
+                  >
+                    <RotateCw size={12} />
+                    Recriar
+                  </button>
+                )}
+              </div>
             ))}
             {lote.perfis.length === 0 && (
               <div className="px-5 py-8 text-center text-sm text-ink-3">Nenhum perfil no lote</div>

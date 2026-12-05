@@ -101,7 +101,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
 
   if (agentErr) {
     if (isMissingSchemaError(agentErr)) {
-      return { available: false, agents: [], lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0 } };
+      return { available: false, agents: [], lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 } };
     }
     throw agentErr;
   }
@@ -127,7 +127,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
 
   if (loteErr) {
     if (isMissingSchemaError(loteErr)) {
-      return { available: true, agents, lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0 } };
+      return { available: true, agents, lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 } };
     }
     throw loteErr;
   }
@@ -160,7 +160,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
     }
   }
 
-  const contadores: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0 };
+  const contadores: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 };
 
   const lotes: AdsLote[] = ((loteRows ?? []) as LoteRow[]).map((l) => {
     const perfis: AdsPerfil[] = perfilRows
@@ -193,9 +193,17 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
             contadores.criadas++;
             break;
           case "caida":
+          case "bloqueada":
             contadores.caidas++;
+            contadores.falhas++;
+            break;
+          case "caiu":
+            contadores.caiu++;
             break;
           case "criando":
+          case "conectando":
+          case "aguardando_otp":
+            contadores.rodando++;
             break;
         }
 

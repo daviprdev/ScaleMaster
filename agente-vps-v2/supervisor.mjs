@@ -10,6 +10,7 @@ import { resolve } from "path";
 import { freemem } from "os";
 import { Semaforo } from "./lib/semaforo.mjs";
 import { syncComSaas, fetchJobs } from "./lib/sync.mjs";
+import { carregarPool } from "./lib/proxy.mjs";
 import { novaConta } from "./fluxos/nova-conta.mjs";
 import { ts, sleep } from "./lib/util.mjs";
 
@@ -41,6 +42,10 @@ async function main() {
     log("erro", "token e saasUrl são obrigatórios em config.json");
     process.exit(1);
   }
+
+  const proxyPool = await carregarPool(config.proxyPool);
+  config.proxyPool = proxyPool;
+  log("boot", `Proxies carregadas: ${proxyPool.length}`);
 
   const mediaDirs = {
     perfil: mediaPerfil ? resolve(mediaPerfil) : null,

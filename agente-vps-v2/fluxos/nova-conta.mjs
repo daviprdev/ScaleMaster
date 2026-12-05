@@ -9,20 +9,39 @@ import { criarConta } from "./criar-conta.mjs";
 import { montarConta } from "./montar-conta.mjs";
 import { gerarFingerprint, carregarFingerprint, salvarFingerprint, perfilDir } from "../lib/perfil.mjs";
 import { gerarScriptFingerprint } from "../lib/fingerprint.mjs";
-import { proxyDoPool, verificarIpNoBrowser } from "../lib/proxy.mjs";
+import { testarProxy, verificarIpNoBrowser } from "../lib/proxy.mjs";
 import { updateStatus, enviarDadosConta } from "../lib/sync.mjs";
 import { ts } from "../lib/util.mjs";
 
 function mapErro(err) {
   const msg = err.message || "";
-  if (msg.includes("CAPTCHA")) return { status: "caida", motivo: "captcha" };
-  if (msg.includes("OTP_TIMEOUT")) return { status: "caida", motivo: "otp_timeout" };
-  if (msg.includes("EMAIL_EM_USO")) return { status: "caida", motivo: "email_em_uso" };
-  if (msg.includes("PORTAL_SEM")) return { status: "caida", motivo: "portal_erro" };
-  if (msg.includes("DIGITAR_FALHOU")) return { status: "caida", motivo: "digitar_falhou" };
-  if (msg.includes("SIGNUP_SEM_FORMULARIO")) return { status: "caida", motivo: "signup_sem_formulario" };
-  if (/net::|ERR_|ECONNREFUSED|ETIMEDOUT/.test(msg)) return { status: "fila", motivo: "rede" };
-  return { status: "caida", motivo: msg.slice(0, 80) };
+
+  // Captcha: terminal, descarta
+  if (msg.includes("CAPTCHA")) return { status: "caida", motivo: "captcha", retry: false };
+
+  // Challenge: marca e segue a próxima
+  if (/CHALLENGE|checkpoint|suspicious/i.test(msg)) return { status: "caida", motivo: "challenge", retry: false };
+
+  // Proxy ou rede: reagenda com nova sessão
+  if (msg.includes("PROXY_MORTA")) return { status: "fila", motivo: "proxy_morta", retry: true };
+  if (/net::|ERR_|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|PROXY_FAIL/.test(msg)) return { status: "fila", motivo: "rede", retry: true };
+
+  // Timeout de seletor: uma nova tentativa, depois falha
+  if (/timeout|Timeout exceeded/i.test(msg)) return { status: "fila", motivo: "timeout_seletor", retry: true };
+
+  // Erros de fluxo — descarta
+  if (msg.includes("OTP_TIMEOUT")) return { status: "caida", motivo: "otp_timeout", retry: false };
+  if (msg.includes("EMAIL_EM_USO")) return { status: "caida", motivo: "email_em_uso", retry: false };
+  if (msg.includes("PORTAL_SEM")) return { status: "caida", motivo: "portal_erro", retry: false };
+  if (msg.includes("DIGITAR_FALHOU")) return { status: "caida", motivo: "digitar_falhou", retry: false };
+  if (msg.includes("SIGNUP_SEM_FORMULARIO")) return { status: "caida", motivo: "signup_sem_formulario", retry: false };
+  if (msg.includes("SESSAO_PERDIDA")) return { status: "caiu", motivo: "sessao_perdida", retry: false };
+
+  // Operador errors (from operador.mjs)
+  if (msg.includes("OPERADOR_DESLOGADO")) return { status: "fila", motivo: "operador_deslogado", retry: true };
+  if (msg.includes("OPERADOR_LAYOUT")) return { status: "fila", motivo: "operador_layout", retry: true };
+
+  return { status: "caida", motivo: msg.slice(0, 80), retry: false };
 }
 
 let slotCounter = 0;
@@ -53,11 +72,11 @@ export async function novaConta({
 
   let fp = await carregarFingerprint(perfilId);
   if (!fp) {
-    fp = gerarFingerprint();
+    fp = gerarFingerprint(perfilId);
     await salvarFingerprint(perfilId, fp);
   }
 
-  const proxy = proxyDoPool(proxyPool, perfilId);
+  const proxy = await testarProxy(proxyPool, perfilId, log);
   const proxyOpt = proxy
     ? {
         server: `${proxy.protocol || "http"}://${proxy.host}:${proxy.port}`,
@@ -86,6 +105,8 @@ export async function novaConta({
       "--disable-features=IsolateOrigins,site-per-process",
       "--no-first-run",
       "--no-default-browser-check",
+      "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--force-webrtc-ip-handling-policy",
       `--window-position=${grid.x},${grid.y}`,
     ];
     if (xvfbDisplay) launchArgs.push(`--display=${xvfbDisplay}`);
@@ -100,13 +121,23 @@ export async function novaConta({
       ignoreHTTPSErrors: true,
     });
 
+    // Derive UA from browser version for coherence
+    if (!fp.userAgent) {
+      const page0 = context.pages()[0] || await context.newPage();
+      const realUA = await page0.evaluate(() => navigator.userAgent).catch(() => "");
+      if (realUA) {
+        fp.userAgent = realUA;
+        await salvarFingerprint(perfilId, fp);
+      }
+    }
+
     await context.addInitScript(fpScript);
 
     const page = context.pages()[0] || await context.newPage();
 
     const ipCheck = await verificarIpNoBrowser(page, log);
-    if (!ipCheck.ok) {
-      log("ip_falha", "Não conseguiu verificar IP — continuando mesmo assim");
+    if (!ipCheck.ok && proxy) {
+      throw new Error("PROXY_MORTA");
     }
 
     // ── Criar conta ────────────────────────────────────────────

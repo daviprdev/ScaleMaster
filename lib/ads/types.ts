@@ -6,6 +6,8 @@ export type AdsPerfilStatus =
   | "conectando"
   | "conectada"
   | "caida"
+  | "caiu"
+  | "bloqueada"
   | "removida";
 
 export interface AdsPerfil {
@@ -76,6 +78,21 @@ export interface AdsContadores {
   convites: number;
   conectadas: number;
   caidas: number;
+  caiu: number;
+  rodando: number;
+  falhas: number;
+}
+
+export interface AdsContadoresProgresso {
+  rodando: number;
+  criadas: number;
+  falhas: number;
+  caiu: number;
+  totalRodando: number;
+  totalCriadas: number;
+  totalFalhas: number;
+  totalCaiu: number;
+  temLoteAtivo: boolean;
 }
 
 export const MOTIVOS_ALERTA: string[] = [

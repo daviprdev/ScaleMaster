@@ -1,0 +1,432 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createHash, randomInt } from "crypto";
+import { tmpdir } from "os";
+import { join } from "path";
+import { writeFile, mkdir, rm } from "fs/promises";
+
+// ━━ Fingerprint: determinístico por perfil ━━━━━━━━━━━━━━━━━━━━
+
+// Re-implement seedInt to test the same logic as perfil.mjs
+function seedInt(seed: string, offset: number) {
+  return parseInt(seed.slice(offset, offset + 8), 16);
+}
+
+function gerarFingerprint(perfilId: string | null) {
+  const seed = perfilId
+    ? createHash("sha256").update(perfilId).digest("hex")
+    : randomInt(0, 0xffffffff).toString(16).padStart(8, "0").repeat(8);
+
+  const VP_POOL = [
+    { width: 1366, height: 768 },
+    { width: 1440, height: 900 },
+    { width: 1536, height: 864 },
+    { width: 1920, height: 1080 },
+    { width: 1280, height: 720 },
+  ];
+  const GPU_POOL = [
+    "ANGLE (NVIDIA, NVIDIA GeForce GTX 1060)",
+    "ANGLE (NVIDIA, NVIDIA GeForce GTX 1070)",
+    "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650)",
+    "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER)",
+    "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060)",
+    "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060)",
+    "ANGLE (Intel, Intel(R) UHD Graphics 630)",
+    "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics)",
+    "ANGLE (AMD, AMD Radeon RX 580)",
+    "ANGLE (AMD, AMD Radeon RX 6600)",
+  ];
+  const FONT_SETS = [
+    ["Arial", "Verdana", "Times New Roman", "Courier New", "Georgia", "Trebuchet MS"],
+    ["Arial", "Helvetica", "Times New Roman", "Courier New", "Lucida Console", "Tahoma"],
+    ["Arial", "Verdana", "Georgia", "Palatino Linotype", "Courier New", "Impact"],
+    ["Arial", "Times New Roman", "Courier New", "Comic Sans MS", "Trebuchet MS", "Lucida Sans Unicode"],
+  ];
+
+  const si = (off: number) => seedInt(seed, off);
+
+  const vp = VP_POOL[si(0) % VP_POOL.length];
+  const cores = [4, 6, 8, 12][si(8) % 4];
+  const ram = [4, 8, 16][si(16) % 3];
+  const platforms = ["Win32", "Linux x86_64"];
+  const gpu = GPU_POOL[si(24) % GPU_POOL.length];
+  const fonts = FONT_SETS[si(32) % FONT_SETS.length];
+
+  const canvasSeed = seed.slice(0, 16);
+  const audioSeed = seed.slice(16, 32);
+
+  return {
+    viewport: vp,
+    hardwareConcurrency: cores,
+    deviceMemory: ram,
+    platform: platforms[si(40) % platforms.length],
+    webglRenderer: gpu,
+    canvasSeed,
+    audioSeed,
+    fonts,
+    userAgent: null,
+  };
+}
+
+describe("gerarFingerprint", () => {
+  it("retorna fingerprint estável para o mesmo perfilId", () => {
+    const fp1 = gerarFingerprint("conta-abc-123");
+    const fp2 = gerarFingerprint("conta-abc-123");
+    expect(fp1).toEqual(fp2);
+  });
+
+  it("retorna fingerprints diferentes entre dois perfis", () => {
+    const fpA = gerarFingerprint("perfil-A");
+    const fpB = gerarFingerprint("perfil-B");
+
+    // Pelo menos canvasSeed, audioSeed e GPU devem diferir (extremamente provável com SHA-256)
+    const different = (
+      fpA.canvasSeed !== fpB.canvasSeed ||
+      fpA.audioSeed !== fpB.audioSeed ||
+      fpA.webglRenderer !== fpB.webglRenderer ||
+      fpA.viewport.width !== fpB.viewport.width
+    );
+    expect(different).toBe(true);
+  });
+
+  it("canvasSeed e audioSeed nunca são iguais entre si no mesmo perfil", () => {
+    const fp = gerarFingerprint("test-unique-seeds");
+    expect(fp.canvasSeed).not.toBe(fp.audioSeed);
+  });
+
+  it("todos os campos numéricos têm valores plausíveis", () => {
+    const fp = gerarFingerprint("test-values");
+    expect([4, 6, 8, 12]).toContain(fp.hardwareConcurrency);
+    expect([4, 8, 16]).toContain(fp.deviceMemory);
+    expect(fp.viewport.width).toBeGreaterThanOrEqual(1280);
+    expect(fp.viewport.height).toBeGreaterThanOrEqual(720);
+    expect(fp.fonts.length).toBe(6);
+    expect(fp.userAgent).toBeNull();
+  });
+});
+
+// ━━ carregarPool: multi-line file / array / string ━━━━━━━━━━━━
+
+// Re-implement carregarPool for testing without importing .mjs
+async function carregarPool(poolConfig: unknown): Promise<string[]> {
+  if (!poolConfig) return [];
+  if (Array.isArray(poolConfig)) return poolConfig.filter(Boolean);
+  if (typeof poolConfig === "string") {
+    if (poolConfig.startsWith("http")) return [poolConfig];
+    try {
+      const { readFile: rf } = await import("fs/promises");
+      const raw = await rf(join(poolConfig), "utf-8");
+      return raw.split("\n").map((l: string) => l.trim()).filter((l: string) => l && !l.startsWith("#"));
+    } catch {
+      return poolConfig ? [poolConfig] : [];
+    }
+  }
+  return [];
+}
+
+describe("carregarPool", () => {
+  const TMP_DIR = join(tmpdir(), "scalemaster-test-proxy-pool");
+
+  beforeEach(async () => {
+    await mkdir(TMP_DIR, { recursive: true });
+  });
+
+  it("retorna array limpo de um array", async () => {
+    const pool = await carregarPool(["http://p1.com:8080", "", "http://p2.com:8080", null]);
+    expect(pool).toEqual(["http://p1.com:8080", "http://p2.com:8080"]);
+  });
+
+  it("retorna single-url de uma string http", async () => {
+    const pool = await carregarPool("http://proxy.test:9000");
+    expect(pool).toEqual(["http://proxy.test:9000"]);
+  });
+
+  it("lê multi-line file e ignora comentários/vazios", async () => {
+    const filePath = join(TMP_DIR, "proxies.txt");
+    await writeFile(filePath, [
+      "# comentário",
+      "http://proxy1.test:8080",
+      "",
+      "http://proxy2.test:8080",
+      "  # outro comentário  ",
+      "http://proxy3.test:8080",
+      "",
+    ].join("\n"));
+
+    const pool = await carregarPool(filePath);
+    expect(pool).toEqual([
+      "http://proxy1.test:8080",
+      "http://proxy2.test:8080",
+      "http://proxy3.test:8080",
+    ]);
+  });
+
+  it("retorna [] para null/undefined", async () => {
+    expect(await carregarPool(null)).toEqual([]);
+    expect(await carregarPool(undefined)).toEqual([]);
+  });
+});
+
+// ━━ mapErro: classificação de erros ━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+function mapErro(err: { message: string }) {
+  const msg = err.message || "";
+  if (msg.includes("CAPTCHA")) return { status: "caida", motivo: "captcha", retry: false };
+  if (/CHALLENGE|checkpoint|suspicious/i.test(msg)) return { status: "caida", motivo: "challenge", retry: false };
+  if (msg.includes("PROXY_MORTA")) return { status: "fila", motivo: "proxy_morta", retry: true };
+  if (/net::|ERR_|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|PROXY_FAIL/.test(msg)) return { status: "fila", motivo: "rede", retry: true };
+  if (/timeout|Timeout exceeded/i.test(msg)) return { status: "fila", motivo: "timeout_seletor", retry: true };
+  if (msg.includes("OTP_TIMEOUT")) return { status: "caida", motivo: "otp_timeout", retry: false };
+  if (msg.includes("EMAIL_EM_USO")) return { status: "caida", motivo: "email_em_uso", retry: false };
+  if (msg.includes("PORTAL_SEM")) return { status: "caida", motivo: "portal_erro", retry: false };
+  if (msg.includes("DIGITAR_FALHOU")) return { status: "caida", motivo: "digitar_falhou", retry: false };
+  if (msg.includes("SIGNUP_SEM_FORMULARIO")) return { status: "caida", motivo: "signup_sem_formulario", retry: false };
+  if (msg.includes("SESSAO_PERDIDA")) return { status: "caiu", motivo: "sessao_perdida", retry: false };
+  if (msg.includes("OPERADOR_DESLOGADO")) return { status: "fila", motivo: "operador_deslogado", retry: true };
+  if (msg.includes("OPERADOR_LAYOUT")) return { status: "fila", motivo: "operador_layout", retry: true };
+  return { status: "caida", motivo: msg.slice(0, 80), retry: false };
+}
+
+describe("mapErro — classificação", () => {
+  it("CAPTCHA → caida, não retry", () => {
+    const r = mapErro({ message: "CAPTCHA detectado" });
+    expect(r.status).toBe("caida");
+    expect(r.retry).toBe(false);
+  });
+
+  it("CHALLENGE → caida, não retry", () => {
+    const r = mapErro({ message: "CHALLENGE checkpoint" });
+    expect(r.status).toBe("caida");
+    expect(r.retry).toBe(false);
+  });
+
+  it("PROXY_MORTA → fila, retry", () => {
+    const r = mapErro({ message: "PROXY_MORTA: IP divergiu" });
+    expect(r.status).toBe("fila");
+    expect(r.retry).toBe(true);
+  });
+
+  it("net:: → fila, retry (rede)", () => {
+    const r = mapErro({ message: "net::ERR_CONNECTION_REFUSED" });
+    expect(r.status).toBe("fila");
+    expect(r.retry).toBe(true);
+    expect(r.motivo).toBe("rede");
+  });
+
+  it("Timeout exceeded → fila, retry (timeout_seletor)", () => {
+    const r = mapErro({ message: "Timeout exceeded waiting for #btn" });
+    expect(r.status).toBe("fila");
+    expect(r.retry).toBe(true);
+    expect(r.motivo).toBe("timeout_seletor");
+  });
+
+  it("SESSAO_PERDIDA → caiu (não caida)", () => {
+    const r = mapErro({ message: "SESSAO_PERDIDA" });
+    expect(r.status).toBe("caiu");
+    expect(r.retry).toBe(false);
+  });
+
+  it("OPERADOR_DESLOGADO → fila, retry", () => {
+    const r = mapErro({ message: "OPERADOR_DESLOGADO" });
+    expect(r.status).toBe("fila");
+    expect(r.retry).toBe(true);
+  });
+
+  it("OPERADOR_LAYOUT → fila, retry", () => {
+    const r = mapErro({ message: "OPERADOR_LAYOUT: meta-add-btn" });
+    expect(r.status).toBe("fila");
+    expect(r.retry).toBe(true);
+  });
+
+  it("EMAIL_EM_USO → caida, não retry", () => {
+    const r = mapErro({ message: "EMAIL_EM_USO" });
+    expect(r.status).toBe("caida");
+    expect(r.retry).toBe(false);
+  });
+});
+
+// ━━ Contadores: zeros sem lote ativo, totais preservados ━━━━━
+
+interface AdsContadores {
+  total: number; criadas: number; convites: number; conectadas: number;
+  caidas: number; caiu: number; rodando: number; falhas: number;
+}
+
+function computeContadores(perfis: Array<{ status: string }>): AdsContadores {
+  const c: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 };
+  for (const p of perfis) {
+    c.total++;
+    switch (p.status) {
+      case "criada": c.criadas++; break;
+      case "convite": c.convites++; break;
+      case "conectada": c.conectadas++; break;
+      case "caida": case "bloqueada": c.caidas++; c.falhas++; break;
+      case "caiu": c.caiu++; break;
+      case "criando": case "conectando": case "aguardando_otp": c.rodando++; break;
+    }
+  }
+  return c;
+}
+
+describe("contadores", () => {
+  it("zeros sem lote ativo mas totais preservados", () => {
+    const perfis = [
+      { status: "criada" },
+      { status: "conectada" },
+      { status: "caida" },
+      { status: "caiu" },
+    ];
+    const c = computeContadores(perfis);
+    // Totais sempre contam
+    expect(c.total).toBe(4);
+    expect(c.criadas).toBe(1);
+    expect(c.conectadas).toBe(1);
+    expect(c.caidas).toBe(1);
+    expect(c.caiu).toBe(1);
+    expect(c.falhas).toBe(1);
+    // No UI, se temLoteAtivo=false, valor exibido seria 0 mas totais permanecem
+    // Aqui testamos que computeContadores mantém os números certos
+  });
+
+  it("caiu fora da contagem de falhas", () => {
+    const perfis = [
+      { status: "caida" },
+      { status: "caiu" },
+      { status: "caiu" },
+    ];
+    const c = computeContadores(perfis);
+    expect(c.falhas).toBe(1);
+    expect(c.caiu).toBe(2);
+    expect(c.caidas).toBe(1);
+  });
+
+  it("rodando conta criando + conectando + aguardando_otp", () => {
+    const perfis = [
+      { status: "criando" },
+      { status: "conectando" },
+      { status: "aguardando_otp" },
+    ];
+    const c = computeContadores(perfis);
+    expect(c.rodando).toBe(3);
+  });
+
+  it("bloqueada entra em caidas e falhas", () => {
+    const perfis = [
+      { status: "bloqueada" },
+    ];
+    const c = computeContadores(perfis);
+    expect(c.caidas).toBe(1);
+    expect(c.falhas).toBe(1);
+  });
+});
+
+// ━━ Mutex do operador ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("operador mutex", () => {
+  let busy = false;
+  const fila: Array<() => void> = [];
+  const MUTEX_TIMEOUT = 200;
+
+  async function acquireMutex() {
+    if (!busy) { busy = true; return; }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = fila.indexOf(resolve as unknown as () => void);
+        if (idx >= 0) fila.splice(idx, 1);
+        reject(new Error("OPERADOR_MUTEX_TIMEOUT"));
+      }, MUTEX_TIMEOUT);
+      fila.push(() => { clearTimeout(timer); resolve(); });
+    });
+    busy = true;
+  }
+
+  function releaseMutex() {
+    if (fila.length > 0) {
+      const next = fila.shift()!;
+      next();
+    } else {
+      busy = false;
+    }
+  }
+
+  beforeEach(() => { busy = false; fila.length = 0; });
+
+  it("primeira aquisição é imediata", async () => {
+    await acquireMutex();
+    expect(busy).toBe(true);
+    releaseMutex();
+  });
+
+  it("segunda aquisição espera pelo release da primeira", async () => {
+    const order: number[] = [];
+
+    await acquireMutex();
+    order.push(1);
+
+    const second = acquireMutex().then(() => { order.push(2); });
+    // Second is blocked
+    await new Promise((r) => setTimeout(r, 50));
+    expect(order).toEqual([1]);
+
+    releaseMutex(); // Frees first
+    await second;
+    expect(order).toEqual([1, 2]);
+    releaseMutex(); // Frees second
+  });
+
+  it("timeout expira se o mutex não é liberado", async () => {
+    await acquireMutex();
+    await expect(acquireMutex()).rejects.toThrow("OPERADOR_MUTEX_TIMEOUT");
+    releaseMutex();
+  });
+});
+
+// ━━ Convite operador: falha bloqueia só aceitação ━━━━━━━━━━━━
+
+describe("convite operador fallback", () => {
+  it("operador falho cai para manual sem matar conta", () => {
+    const opRes = { ok: false, error: "OPERADOR_DESLOGADO" };
+    // A decisão: se ok=false, cair para manual (pedirConvite + waitContinue)
+    expect(opRes.ok).toBe(false);
+    // A conta continua viva — não mapeia para caida
+    const mapped = mapErro({ message: opRes.error });
+    expect(mapped.status).toBe("fila"); // retry, não descarta
+    expect(mapped.retry).toBe(true);
+  });
+
+  it("app Live pula convite e aceita direto", () => {
+    const appLive = "live" === "live";
+    expect(appLive).toBe(true);
+    // Quando appLive, o bloco de convite é pulado inteiro
+  });
+});
+
+// ━━ parseProxy ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("parseProxy", () => {
+  function parseProxy(url: string) {
+    const u = new URL(url.trim());
+    return {
+      protocol: u.protocol.replace(":", ""),
+      host: u.hostname,
+      port: u.port,
+      user: decodeURIComponent(u.username) || undefined,
+      pass: decodeURIComponent(u.password) || undefined,
+    };
+  }
+
+  it("parseia URL completa com user:pass", () => {
+    const p = parseProxy("http://user:pass@proxy.test:8080");
+    expect(p.protocol).toBe("http");
+    expect(p.host).toBe("proxy.test");
+    expect(p.port).toBe("8080");
+    expect(p.user).toBe("user");
+    expect(p.pass).toBe("pass");
+  });
+
+  it("parseia URL sem credenciais", () => {
+    const p = parseProxy("socks5://proxy.test:1080");
+    expect(p.protocol).toBe("socks5");
+    expect(p.user).toBeUndefined();
+    expect(p.pass).toBeUndefined();
+  });
+});

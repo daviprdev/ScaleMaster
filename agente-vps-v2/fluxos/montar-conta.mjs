@@ -16,6 +16,7 @@ import {
 import { sleep, randomDelay } from "../lib/util.mjs";
 import { pickMedia } from "./criar-conta.mjs";
 import { pedirConvite, waitContinue, updateStatus } from "../lib/sync.mjs";
+import { executarTarefa } from "../lib/operador.mjs";
 
 const NAV_TIMEOUT = 60000;
 const D_MICRO = [80, 200];
@@ -389,36 +390,61 @@ export async function montarConta({
     }
   }
 
-  // ── 3. Pedir convite de teste ao SaaS ────────────────────────
-  log("convite", "Pedindo convite de teste ao SaaS");
-  await updateStatus(saasUrl, token, perfilId, "convite", null, dados.username);
+  // ── 3–4. Convite de teste ──────────────────────────────────────
+  // Se app Live com instagram_business_basic aprovado: pula convite+aguardar
+  const appLive = input.appMode === "live";
+  if (appLive) {
+    log("convite_skip", "App Live — pulando convite e aceitação, direto ao OAuth");
+  } else {
+    // Tentar enviar convite via operador (meta_convite)
+    let conviteViaOperador = false;
+    if (dados.username && input.metaAppId) {
+      log("convite", "Enviando convite via operador (meta_convite)");
+      const opRes = await executarTarefa("meta_convite", {
+        username: dados.username,
+        appId: input.metaAppId,
+      }, input.operadorConfig || {}, log);
 
-  const conviteRes = await pedirConvite(saasUrl, token, perfilId);
-  if (!conviteRes.ok) {
-    log("convite_erro", conviteRes.error || "falha ao pedir convite");
-  }
+      if (opRes.ok) {
+        conviteViaOperador = true;
+        log("convite_operador_ok", `Convite enviado para @${dados.username}`);
+      } else {
+        log("convite_operador_falha", `${opRes.error?.slice(0, 80)} — caindo para manual`);
+      }
+    }
 
-  // Aguardar sinal do SaaS (operador envia convite manualmente ou API envia)
-  log("convite_wait", "Aguardando sinal de continuar (até 15 min)");
-  const podeConectar = await waitContinue(saasUrl, token, jobId, 15 * 60 * 1000);
-  if (!podeConectar) {
-    log("convite_timeout", "Timeout aguardando convite — tentando aceitar mesmo assim");
-  }
+    if (!conviteViaOperador) {
+      // Fallback manual: pedir convite ao SaaS e aguardar
+      log("convite", "Pedindo convite de teste ao SaaS (manual)");
+      await updateStatus(saasUrl, token, perfilId, "convite", null, dados.username);
 
-  // ── 4. Aceitar convite — Meta Developers + Instagram ─────────
-  try {
-    await aceitarConviteMeta(page, debugDir, log);
-  } catch (err) {
-    log("convite_meta_erro", err.message?.slice(0, 80));
-  }
-  await randomDelay(...D_MED);
+      const conviteRes = await pedirConvite(saasUrl, token, perfilId);
+      if (!conviteRes.ok) {
+        log("convite_erro", conviteRes.error || "falha ao pedir convite");
+      }
 
-  try {
-    await aceitarConviteInstagram(page, debugDir, log);
-  } catch (err) {
-    log("convite_ig_erro", err.message?.slice(0, 80));
+      log("convite_wait", "Aguardando sinal de continuar (até 15 min)");
+      const podeConectar = await waitContinue(saasUrl, token, jobId, 15 * 60 * 1000);
+      if (!podeConectar) {
+        log("convite_timeout", "Timeout aguardando convite — tentando aceitar mesmo assim");
+      }
+    }
+
+    // Aceitar convite — Meta Developers + Instagram
+    try {
+      await aceitarConviteMeta(page, debugDir, log);
+    } catch (err) {
+      log("convite_meta_erro", err.message?.slice(0, 80));
+    }
+    await randomDelay(...D_MED);
+
+    try {
+      await aceitarConviteInstagram(page, debugDir, log);
+    } catch (err) {
+      log("convite_ig_erro", err.message?.slice(0, 80));
+    }
+    await randomDelay(...D_MED);
   }
-  await randomDelay(...D_MED);
 
   // ── 5. OAuth — conectar ao SaaS via link mágico ──────────────
   await updateStatus(saasUrl, token, perfilId, "conectando");

@@ -21,7 +21,7 @@ import { LoteDialog } from "@/components/dashboard/ads/LoteDialog";
 import { AdsLogPanel } from "@/components/dashboard/ads/AdsLogPanel";
 import { AdsPerfilRow } from "@/components/dashboard/ads/AdsPerfilRow";
 
-const EMPTY_CONTADORES: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0 };
+const EMPTY_CONTADORES: AdsContadores = { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 };
 
 export default function ContasAdsPage() {
   const [data, setData] = useState<AdsResponse | null>(null);
@@ -137,8 +137,8 @@ export default function ContasAdsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-ink">Contas AdsPower</h1>
-          <p className="text-sm text-ink-3 mt-0.5">Criação e gerenciamento de contas pelo AdsPower</p>
+          <h1 className="text-2xl font-bold text-ink">Contas AdsPower — Containers <span className="text-base font-normal text-ink-3">(Legado)</span></h1>
+          <p className="text-sm text-ink-3 mt-0.5">Criação por containers AdsPower — sistema congelado, use a aba VPS</p>
         </div>
         <div className="flex items-center gap-2">
           <button
