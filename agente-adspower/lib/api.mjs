@@ -133,6 +133,12 @@ export async function apagarPerfil(userId) {
   return callPost("/api/v1/user/delete", { user_ids: [userId] });
 }
 
+export async function detalhesPerfil(userId) {
+  const data = await call("/api/v1/user/list", { user_id: userId });
+  const list = data?.list ?? [];
+  return list[0] || null;
+}
+
 const TZ_MAP = {
   BR: { tz: "America/Sao_Paulo", lang: ["pt-BR", "pt"] },
   US: { tz: "America/New_York", lang: ["en-US", "en"] },
