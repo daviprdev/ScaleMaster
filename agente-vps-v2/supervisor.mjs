@@ -9,8 +9,8 @@ import { readFile } from "fs/promises";
 import { resolve } from "path";
 import { freemem } from "os";
 import { Semaforo } from "./lib/semaforo.mjs";
-import { syncComSaas, fetchJobs } from "./lib/sync.mjs";
-import { carregarPool, alocarProxy, queimarProxy, parseProxyLine } from "./lib/proxy.mjs";
+import { syncComSaas, fetchJobs, sendProxyTestResults } from "./lib/sync.mjs";
+import { carregarPool, alocarProxy, queimarProxy, parseProxyLine, testarProxyLinha } from "./lib/proxy.mjs";
 import { novaConta } from "./fluxos/nova-conta.mjs";
 import { ts, sleep } from "./lib/util.mjs";
 
@@ -64,11 +64,24 @@ async function main() {
     try {
       // Sync com o SaaS (heartbeat + lista de mídias + proxy info)
       const proxyLivres = proxyPool.length - proxyQueimadas.size;
-      await syncComSaas(saasUrl, token, mediaDirs, maxContextos, log, {
+      const syncData = await syncComSaas(saasUrl, token, mediaDirs, maxContextos, log, {
         proxyTotal: proxyPool.length,
         proxyLivres: Math.max(0, proxyLivres),
         proxyIntervaloMin,
       });
+
+      // ── Proxy test from dialog ──
+      if (syncData.proxyTest && syncData.proxyTest.id && Array.isArray(syncData.proxyTest.lines)) {
+        const { id: testId, lines } = syncData.proxyTest;
+        log("proxy_test", `Testando ${lines.length} proxies (test=${testId.slice(0, 8)})`);
+        const results = [];
+        for (const line of lines) {
+          const r = await testarProxyLinha(line, log);
+          results.push({ line, ...r });
+        }
+        await sendProxyTestResults(saasUrl, token, testId, results);
+        log("proxy_test", `Concluído: ${results.filter((r) => r.ok).length}/${results.length} vivas`);
+      }
 
       // Buscar jobs na fila
       const jobs = await fetchJobs(saasUrl, token);

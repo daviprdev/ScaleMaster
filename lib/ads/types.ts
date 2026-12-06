@@ -28,6 +28,7 @@ export interface AdsPerfil {
   textoBio: string | null;
   textoLegenda: string | null;
   proxyIp: string | null;
+  proxyLine: string | null;
 }
 
 export interface AdsPoolContagem {

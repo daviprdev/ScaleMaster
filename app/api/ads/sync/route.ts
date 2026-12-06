@@ -56,12 +56,44 @@ export async function POST(req: NextRequest) {
     };
   }
 
+  const agentId = (agent as { id: string }).id;
+
   const { error } = await admin
     .from("emulator_agents")
     .update(updates)
-    .eq("id", (agent as { id: string }).id);
+    .eq("id", agentId);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  return NextResponse.json({ ok: true });
+  // ── Accept proxy test results from agent ──
+  if (body.proxyTestId && typeof body.proxyTestId === "string" && Array.isArray(body.proxyTestResults)) {
+    await admin
+      .from("ads_proxy_tests")
+      .update({ results: body.proxyTestResults, status: "done" })
+      .eq("id", body.proxyTestId)
+      .eq("agent_id", agentId);
+  }
+
+  // ── Check for pending proxy test ──
+  let proxyTest: { id: string; lines: string[] } | null = null;
+  try {
+    const { data: pending } = await admin
+      .from("ads_proxy_tests")
+      .select("id, lines")
+      .eq("agent_id", agentId)
+      .eq("status", "pending")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (pending) {
+      proxyTest = { id: pending.id, lines: pending.lines as string[] };
+      await admin
+        .from("ads_proxy_tests")
+        .update({ status: "testing" })
+        .eq("id", pending.id);
+    }
+  } catch {}
+
+  return NextResponse.json({ ok: true, proxyTest });
 }

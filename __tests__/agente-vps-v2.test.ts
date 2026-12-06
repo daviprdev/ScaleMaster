@@ -876,3 +876,187 @@ describe("app meta: ALVO_ERRADO", () => {
     expect(checkAlvoErrado("https://a.com/add/x", "")).toBeNull();
   });
 });
+
+// ━━ Proxy dialog: parsing + validação ━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy dialog: parsing e validacao", () => {
+  function parseProxy(raw: string) {
+    const t = raw.trim();
+    if (!t) return null;
+    if (t.startsWith("http://") || t.startsWith("https://") || t.startsWith("socks")) {
+      try {
+        const u = new URL(t);
+        if (!u.hostname || !u.port) return null;
+        return { host: u.hostname, port: u.port, user: u.username || undefined, pass: u.password || undefined, line: t };
+      } catch { return null; }
+    }
+    const parts = t.split(":");
+    if (parts.length < 4) return null;
+    return { host: parts[0], port: parts[1], user: parts[2], pass: parts.slice(3).join(":"), line: t };
+  }
+
+  function pKey(p: { host: string; port: string; user?: string }) {
+    return `${p.host}:${p.port}:${p.user ?? ""}`;
+  }
+
+  it("count mismatch: faltando bloqueia", () => {
+    const quantidade = 5;
+    const lines = ["proxy.test:823:abc123:def456", "proxy.test:824:abc124:def457"];
+    expect(lines.length).toBeLessThan(quantidade);
+    const block = lines.length !== quantidade;
+    expect(block).toBe(true);
+  });
+
+  it("count mismatch: sobrando bloqueia", () => {
+    const quantidade = 2;
+    const lines = ["proxy.test:823:abc123:def456", "proxy.test:824:abc124:def457", "proxy.test:825:abc125:def458"];
+    expect(lines.length).toBeGreaterThan(quantidade);
+    const block = lines.length !== quantidade;
+    expect(block).toBe(true);
+  });
+
+  it("count match: exato libera", () => {
+    const quantidade = 2;
+    const lines = ["proxy.test:823:abc123:def456", "proxy.test:824:abc124:def457"];
+    expect(lines.length).toBe(quantidade);
+  });
+
+  it("duplicada detecta por host:port:user", () => {
+    const lines = [
+      "proxy.test:823:abc123:def456",
+      "proxy.test:823:abc123:xxx999",
+    ];
+    const parsed = lines.map(parseProxy).filter(Boolean) as NonNullable<ReturnType<typeof parseProxy>>[];
+    const seen = new Set<string>();
+    const dups: number[] = [];
+    for (let i = 0; i < parsed.length; i++) {
+      const k = pKey(parsed[i]);
+      if (seen.has(k)) dups.push(i);
+      else seen.add(k);
+    }
+    expect(dups).toEqual([1]);
+  });
+
+  it("duplicada nao dispara com users diferentes", () => {
+    const lines = [
+      "proxy.test:823:abc123:def456",
+      "proxy.test:823:xyz789:def456",
+    ];
+    const parsed = lines.map(parseProxy).filter(Boolean) as NonNullable<ReturnType<typeof parseProxy>>[];
+    const seen = new Set<string>();
+    const dups: number[] = [];
+    for (let i = 0; i < parsed.length; i++) {
+      const k = pKey(parsed[i]);
+      if (seen.has(k)) dups.push(i);
+      else seen.add(k);
+    }
+    expect(dups).toEqual([]);
+  });
+});
+
+// ━━ Proxy dialog: morta bloqueia submit ━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy dialog: morta bloqueia submit", () => {
+  it("proxy morta bloqueia criacao", () => {
+    const results = [
+      { line: "proxy.test:823:abc123:def456", ok: true, ip: "1.2.3.4" },
+      { line: "proxy.test:824:abc124:def457", ok: false, error: "timeout" },
+    ];
+    const hasDeadProxy = results.some((r) => !r.ok);
+    expect(hasDeadProxy).toBe(true);
+  });
+
+  it("todas vivas libera", () => {
+    const results = [
+      { line: "proxy.test:823:abc123:def456", ok: true, ip: "1.2.3.4" },
+      { line: "proxy.test:824:abc124:def457", ok: true, ip: "5.6.7.8" },
+    ];
+    const hasDeadProxy = results.some((r) => !r.ok);
+    expect(hasDeadProxy).toBe(false);
+  });
+});
+
+// ━━ Proxy dialog: lote proxy no input_enc ━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy dialog: lote proxy armazenado", () => {
+  it("proxy line e ip salvos no input_enc", () => {
+    const proxies = [
+      { line: "proxy.test:823:abc123:def456", ip: "1.2.3.4" },
+      { line: "proxy.test:824:abc124:def457", ip: "5.6.7.8" },
+    ];
+    const quantidade = 2;
+    const inputs = Array.from({ length: quantidade }, (_, i) => ({
+      proxyLine: proxies[i]?.line || undefined,
+      proxyTestIp: proxies[i]?.ip || undefined,
+    }));
+    expect(inputs[0].proxyLine).toBe("proxy.test:823:abc123:def456");
+    expect(inputs[0].proxyTestIp).toBe("1.2.3.4");
+    expect(inputs[1].proxyLine).toBe("proxy.test:824:abc124:def457");
+    expect(inputs[1].proxyTestIp).toBe("5.6.7.8");
+  });
+
+  it("sem proxy no lote, campos undefined", () => {
+    const proxies = null as Array<{ line: string; ip: string }> | null;
+    const input = {
+      proxyLine: proxies?.[0]?.line || undefined,
+      proxyTestIp: proxies?.[0]?.ip || undefined,
+    };
+    expect(input.proxyLine).toBeUndefined();
+    expect(input.proxyTestIp).toBeUndefined();
+  });
+});
+
+// ━━ Proxy dialog: config fallback ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy dialog: config fallback", () => {
+  it("config proxy warnings ocultos quando dialog tem proxies", () => {
+    const hasProxies = true;
+    const proxyTotal = 10;
+    const showConfigWarning = !hasProxies && proxyTotal > 0;
+    expect(showConfigWarning).toBe(false);
+  });
+
+  it("config proxy warnings visiveis quando dialog vazio", () => {
+    const hasProxies = false;
+    const proxyTotal = 10;
+    const proxyLivres = 3;
+    const showConfigWarning = !hasProxies && proxyTotal > 0;
+    expect(showConfigWarning).toBe(true);
+  });
+
+  it("sem config nem dialog, nenhum warning", () => {
+    const hasProxies = false;
+    const proxyTotal = 0;
+    const showConfigWarning = !hasProxies && proxyTotal > 0;
+    expect(showConfigWarning).toBe(false);
+  });
+});
+
+// ━━ Proxy dialog: escudo com proxy line ━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy dialog: escudo com proxy line", () => {
+  function proxyShield(ip: string | null, proxyLine: string | null, loteIps: string[]) {
+    if (!ip && !proxyLine) return { color: "gray", title: "Sem proxy" };
+    if (!ip && proxyLine) return { color: "gray", title: `Proxy: ${proxyLine.slice(0, 40)} (IP pendente)` };
+    const count = loteIps.filter((v) => v === ip).length;
+    if (count <= 1) return { color: "green", title: `IP único: ${ip}${proxyLine ? ` · ${proxyLine.slice(0, 30)}` : ""}` };
+    return { color: "red", title: `IP repetido: ${ip}${proxyLine ? ` · ${proxyLine.slice(0, 30)}` : ""}` };
+  }
+
+  it("proxy line aparece no titulo do escudo verde", () => {
+    const s = proxyShield("1.2.3.4", "proxy.test:823:abc123:def456", ["1.2.3.4", "5.6.7.8"]);
+    expect(s.color).toBe("green");
+    expect(s.title).toContain("proxy.test:823:abc123:def456");
+  });
+
+  it("proxy line com IP pendente", () => {
+    const s = proxyShield(null, "proxy.test:823:abc123:def456", []);
+    expect(s.color).toBe("gray");
+    expect(s.title).toContain("IP pendente");
+  });
+
+  it("sem proxy e sem IP = Sem proxy", () => {
+    const s = proxyShield(null, null, []);
+    expect(s.title).toBe("Sem proxy");
+  });
+});

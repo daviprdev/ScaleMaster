@@ -37,6 +37,14 @@ export async function POST(req: NextRequest) {
   const agentId = typeof body.agentId === "string" ? body.agentId : "";
   if (!agentId) return NextResponse.json({ error: "Agente não informado." }, { status: 400 });
 
+  // ── Proxies do lote (opcional) ──
+  const rawProxies = Array.isArray(body.proxies) ? body.proxies as Array<{ line?: string; ip?: string | null }> : null;
+  if (rawProxies) {
+    if (rawProxies.length !== quantidade) {
+      return NextResponse.json({ error: `Proxies (${rawProxies.length}) ≠ contas (${quantidade}).` }, { status: 400 });
+    }
+  }
+
   const admin = getSupabaseAdmin();
 
   const { data: agent, error: agentErr } = await admin
@@ -180,6 +188,8 @@ export async function POST(req: NextRequest) {
       bio: bios[i].texto || undefined,
       fotoPerfil: perfis[i].public_url,
       fotoStory: stories[i].public_url,
+      proxyLine: rawProxies?.[i]?.line || undefined,
+      proxyTestIp: rawProxies?.[i]?.ip || undefined,
     })),
     steps: [],
     status: "queued",
@@ -207,6 +217,8 @@ export async function POST(req: NextRequest) {
     midia_story_id: stories[i].id,
     texto_bio_id: bios[i].id ?? undefined,
     texto_legenda_id: legendas[i].id ?? undefined,
+    proxy_line: rawProxies?.[i]?.line || undefined,
+    proxy_ip: rawProxies?.[i]?.ip || undefined,
   }));
 
   const { error: perfisErr } = await admin

@@ -84,6 +84,7 @@ interface PerfilRow {
   texto_bio: { texto: string } | null;
   texto_legenda: { texto: string } | null;
   proxy_ip: string | null;
+  proxy_line: string | null;
 }
 
 interface JobRow {
@@ -206,7 +207,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
   if (loteIds.length > 0) {
     const { data: pRows, error: pErr } = await admin
       .from("ads_perfis")
-      .select("id, job_id, lote_id, perfil_id, ads_profile_id, username, status, motivo, criado_em, proxy_ip, midia_perfil:ads_midias!midia_perfil_id(public_url), midia_story:ads_midias!midia_story_id(public_url), texto_bio:ads_textos!texto_bio_id(texto), texto_legenda:ads_textos!texto_legenda_id(texto)")
+      .select("id, job_id, lote_id, perfil_id, ads_profile_id, username, status, motivo, criado_em, proxy_ip, proxy_line, midia_perfil:ads_midias!midia_perfil_id(public_url), midia_story:ads_midias!midia_story_id(public_url), texto_bio:ads_textos!texto_bio_id(texto), texto_legenda:ads_textos!texto_legenda_id(texto)")
       .in("lote_id", loteIds)
       .order("criado_em", { ascending: true });
 
@@ -251,6 +252,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
           textoBio: p.texto_bio?.texto ?? null,
           textoLegenda: p.texto_legenda?.texto ?? null,
           proxyIp: p.proxy_ip ?? null,
+          proxyLine: p.proxy_line ?? null,
         };
 
         contadores.total++;

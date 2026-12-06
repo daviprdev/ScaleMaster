@@ -72,18 +72,19 @@ function StepBar({ steps }: { steps: unknown[] }) {
   );
 }
 
-function proxyShield(ip: string | null, loteIps: Set<string>) {
-  if (!ip) return { icon: Shield, color: "text-ink-3", title: "Sem IP" };
+function proxyShield(ip: string | null, proxyLine: string | null, loteIps: Set<string>) {
+  if (!ip && !proxyLine) return { icon: Shield, color: "text-ink-3", title: "Sem proxy" };
+  if (!ip && proxyLine) return { icon: Shield, color: "text-ink-3", title: `Proxy: ${proxyLine.slice(0, 40)} (IP pendente)` };
   const count = [...loteIps].filter((v) => v === ip).length;
-  if (count <= 1) return { icon: ShieldCheck, color: "text-[var(--success)]", title: `IP único: ${ip}` };
-  return { icon: ShieldAlert, color: "text-[var(--danger)]", title: `IP repetido: ${ip} (${count}×)` };
+  if (count <= 1) return { icon: ShieldCheck, color: "text-[var(--success)]", title: `IP único: ${ip}${proxyLine ? ` · ${proxyLine.slice(0, 30)}` : ""}` };
+  return { icon: ShieldAlert, color: "text-[var(--danger)]", title: `IP repetido: ${ip} (${count}×)${proxyLine ? ` · ${proxyLine.slice(0, 30)}` : ""}` };
 }
 
 export function AdsPerfilRow({ perfil, loteIps, onContinue, onSubmitOtp, onRemove }: Props) {
   const [otpValue, setOtpValue] = useState("");
   const [otpSending, setOtpSending] = useState(false);
   const isAlert = perfil.motivo && MOTIVOS_ALERTA.includes(perfil.motivo);
-  const shield = proxyShield(perfil.proxyIp, loteIps);
+  const shield = proxyShield(perfil.proxyIp, perfil.proxyLine, loteIps);
 
   return (
     <div className={cn(

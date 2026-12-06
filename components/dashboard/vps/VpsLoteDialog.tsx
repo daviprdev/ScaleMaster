@@ -1,8 +1,36 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { X, Loader2, AlertCircle, AlertTriangle } from "lucide-react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { X, Loader2, AlertCircle, AlertTriangle, CheckCircle2, XCircle, Zap } from "lucide-react";
 import type { AdsAgentProxyInfo, AdsModelo, AdsAppMeta } from "@/lib/ads/types";
+
+interface ProxyResult {
+  line: string;
+  ok: boolean;
+  ip: string | null;
+  country: string | null;
+  error?: string;
+  warning?: string;
+}
+
+function parseProxy(line: string) {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  if (/^(https?|socks[45]):\/\//.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      return { host: url.hostname, port: url.port, user: url.username ? decodeURIComponent(url.username) : "", raw: trimmed };
+    } catch { return null; }
+  }
+  const parts = trimmed.split(":");
+  if (parts.length >= 4) return { host: parts[0], port: parts[1], user: parts[2], raw: trimmed };
+  if (parts.length === 2) return { host: parts[0], port: parts[1], user: "", raw: trimmed };
+  return null;
+}
+
+function pKey(p: { host: string; port: string; user: string }) {
+  return `${p.host}:${p.port}:${p.user}`;
+}
 
 interface Props {
   agentId: string;
@@ -25,51 +53,124 @@ export function VpsLoteDialog({ agentId, proxyInfo, modelos, apps, onClose, onCr
   const [loadingPool, setLoadingPool] = useState(true);
   const [modeloPool, setModeloPool] = useState<{ perfil: number; story: number; bio: number; legenda: number } | null>(null);
 
+  // ── Proxy textarea ──
+  const [proxyText, setProxyText] = useState("");
+  const [proxyResults, setProxyResults] = useState<ProxyResult[]>([]);
+  const [testing, setTesting] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   const appsAtivos = apps.filter((a) => a.ativo);
   const modelosAtivos = modelos.filter((m) => m.ativo);
-
   const selectedApp = appsAtivos.find((a) => a.id === appId) ?? null;
 
   useEffect(() => {
-    if (appsAtivos.length > 0 && !appId) {
-      setAppId(appsAtivos[0].id);
-    }
+    if (appsAtivos.length > 0 && !appId) setAppId(appsAtivos[0].id);
   }, [appsAtivos, appId]);
 
   useEffect(() => {
-    if (selectedApp) {
-      setLinkSticker(selectedApp.linkAdd);
-    }
+    if (selectedApp) setLinkSticker(selectedApp.linkAdd);
   }, [selectedApp]);
 
   useEffect(() => {
-    if (!modeloId) {
-      setModeloPool(null);
-      setLoadingPool(false);
-      return;
-    }
-    const m = modelos.find((m) => m.id === modeloId);
-    if (m) {
-      setModeloPool(m.pool);
-      setLoadingPool(false);
-    }
+    if (!modeloId) { setModeloPool(null); setLoadingPool(false); return; }
+    const m = modelos.find((x) => x.id === modeloId);
+    if (m) { setModeloPool(m.pool); setLoadingPool(false); }
   }, [modeloId, modelos]);
 
+  useEffect(() => {
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, []);
+
+  // ── Proxy parsing ──
+  const proxyLines = proxyText.split("\n").map((l) => l.trim()).filter(Boolean);
+  const proxyParsed = proxyLines.map(parseProxy);
+
+  const dupeIndices = new Set<number>();
+  {
+    const seen = new Map<string, number>();
+    proxyParsed.forEach((p, i) => {
+      if (!p) return;
+      const key = pKey(p);
+      if (seen.has(key)) {
+        dupeIndices.add(seen.get(key)!);
+        dupeIndices.add(i);
+      } else {
+        seen.set(key, i);
+      }
+    });
+  }
+
+  const hasProxies = proxyLines.length > 0;
+  const proxyCountMatch = proxyLines.length === quantidade;
+  const hasInvalidFormat = proxyParsed.some((p) => p === null);
+  const hasDupes = dupeIndices.size > 0;
+  const hasDeadProxy = proxyResults.length > 0 && proxyResults.some((r) => !r.ok);
+  const proxyBlock = hasProxies && (!proxyCountMatch || hasInvalidFormat || hasDupes || hasDeadProxy);
+
+  // ── Config proxy (fallback — only when dialog field empty) ──
   const proxyLivres = proxyInfo?.livres ?? 0;
   const proxyTotal = proxyInfo?.total ?? 0;
   const proxyIntervalo = proxyInfo?.intervaloMin ?? 0;
+  const showConfigProxy = !hasProxies;
 
   const faltam: string[] = [];
   if (modeloPool) {
     if (modeloPool.perfil === 0) faltam.push("fotos de perfil");
     if (modeloPool.story === 0) faltam.push("fotos de story");
   }
-  if (proxyTotal > 0 && proxyLivres < quantidade) faltam.push(`${quantidade - proxyLivres} proxies`);
+  if (showConfigProxy && proxyTotal > 0 && proxyLivres < quantidade) faltam.push(`${quantidade - proxyLivres} proxies`);
 
+  // ── Test proxies via agent ──
+  const handleTest = useCallback(async () => {
+    if (proxyLines.length === 0) return;
+    setTesting(true);
+    setProxyResults([]);
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+    try {
+      const res = await fetch("/api/ads/test-proxies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId, proxies: proxyLines }),
+      });
+      if (!res.ok) { setTesting(false); return; }
+      const data = await res.json() as { testId?: string };
+      if (!data.testId) { setTesting(false); return; }
+
+      pollRef.current = setInterval(async () => {
+        try {
+          const r = await fetch(`/api/ads/test-proxies?testId=${data.testId}`);
+          if (!r.ok) return;
+          const d = await r.json() as { status: string; results?: ProxyResult[] };
+          if (d.status === "done" && d.results) {
+            setProxyResults(d.results);
+            setTesting(false);
+            if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+          }
+        } catch {}
+      }, 2000);
+
+      // Timeout: stop polling after 5 minutes
+      setTimeout(() => {
+        if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+        setTesting(false);
+      }, 300000);
+    } catch {
+      setTesting(false);
+    }
+  }, [agentId, proxyLines]);
+
+  // ── Submit ──
   const handleSubmit = async () => {
     setSubmitting(true);
     setError(null);
     try {
+      const proxiesPayload = hasProxies
+        ? proxyLines.map((line) => {
+            const result = proxyResults.find((r) => r.line === line);
+            return { line, ip: result?.ip ?? null };
+          })
+        : undefined;
+
       const res = await fetch("/api/ads/contas-vps", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -82,6 +183,7 @@ export function VpsLoteDialog({ agentId, proxyInfo, modelos, apps, onClose, onCr
           linkSaas: selectedApp?.linkAdd ?? "",
           linkSticker: linkSticker || undefined,
           nomeDestaque: nomeDestaqueCriado || undefined,
+          proxies: proxiesPayload,
         }),
       });
       const json = await res.json();
@@ -93,6 +195,8 @@ export function VpsLoteDialog({ agentId, proxyInfo, modelos, apps, onClose, onCr
       setSubmitting(false);
     }
   };
+
+  const proxyCountColor = !hasProxies ? "text-ink-3" : proxyCountMatch ? "text-[var(--success)]" : "text-[var(--danger)]";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -145,11 +249,6 @@ export function VpsLoteDialog({ agentId, proxyInfo, modelos, apps, onClose, onCr
               <span className="px-2 py-1 rounded-lg bg-surface-hover text-ink-3">
                 Legenda: <span className="text-ink font-medium">{modeloPool.legenda}</span>
               </span>
-              {proxyTotal > 0 && (
-                <span className="px-2 py-1 rounded-lg bg-surface-hover text-ink-3">
-                  Proxies: <span className="text-ink font-medium">{proxyLivres}/{proxyTotal}</span>
-                </span>
-              )}
             </div>
           )}
 
@@ -157,20 +256,6 @@ export function VpsLoteDialog({ agentId, proxyInfo, modelos, apps, onClose, onCr
             <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-xs">
               <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
               <span>Faltam: {faltam.join(", ")}. Adicione no pool antes de criar o lote.</span>
-            </div>
-          )}
-
-          {proxyTotal === 0 && !loadingPool && (
-            <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--warning-soft,var(--warning)/.1)] text-[var(--warning)] text-xs">
-              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-              <span>Nenhuma proxy configurada no agente — contas sairão sem proxy.</span>
-            </div>
-          )}
-
-          {proxyIntervalo > 0 && proxyIntervalo < 15 && !loadingPool && (
-            <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--warning-soft,var(--warning)/.1)] text-[var(--warning)] text-xs">
-              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-              <span>Rotação de {proxyIntervalo} min menor que o ciclo médio (~15 min).</span>
             </div>
           )}
 
@@ -185,6 +270,101 @@ export function VpsLoteDialog({ agentId, proxyInfo, modelos, apps, onClose, onCr
               className="w-full px-3 py-2.5 rounded-xl border border-line bg-transparent text-sm text-ink placeholder:text-ink-3 focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
+
+          {/* ── Proxy textarea ── */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-medium text-ink-2">Proxies</label>
+              <span className={`text-xs font-medium ${proxyCountColor}`}>
+                {proxyLines.length} de {quantidade} proxies
+              </span>
+            </div>
+            <textarea
+              value={proxyText}
+              onChange={(e) => { setProxyText(e.target.value); setProxyResults([]); }}
+              placeholder={"host:porta:usuário:senha\nou http://user:pass@host:port\nUma por linha, uma por conta"}
+              rows={5}
+              className="w-full px-3 py-2.5 rounded-xl border border-line bg-transparent text-sm text-ink placeholder:text-ink-3 focus:outline-none focus:ring-1 focus:ring-primary font-mono text-[12px] resize-y"
+            />
+            {/* Format errors per line */}
+            {hasProxies && hasInvalidFormat && (
+              <div className="mt-1.5 text-xs text-[var(--danger)]">
+                {proxyParsed.map((p, i) => p === null ? (
+                  <div key={i}>Linha {i + 1}: formato inválido</div>
+                ) : null)}
+              </div>
+            )}
+            {/* Duplicates */}
+            {hasDupes && (
+              <div className="mt-1.5 text-xs text-[var(--danger)]">
+                {Array.from(dupeIndices).sort((a, b) => a - b).map((i) => (
+                  <div key={i}>Linha {i + 1}: duplicada ({proxyParsed[i] ? pKey(proxyParsed[i]!) : "?"})</div>
+                ))}
+              </div>
+            )}
+            {/* Count mismatch */}
+            {hasProxies && !proxyCountMatch && !hasInvalidFormat && !hasDupes && (
+              <div className="mt-1.5 text-xs text-[var(--danger)]">
+                {proxyLines.length < quantidade
+                  ? `Faltam ${quantidade - proxyLines.length} proxies`
+                  : `${proxyLines.length - quantidade} proxies sobrando`}
+              </div>
+            )}
+            {/* Test button + results */}
+            {hasProxies && proxyCountMatch && !hasInvalidFormat && !hasDupes && (
+              <div className="mt-2 space-y-2">
+                <button
+                  type="button"
+                  onClick={handleTest}
+                  disabled={testing}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-ink-2 hover:bg-surface-hover transition-colors disabled:opacity-50"
+                >
+                  {testing ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />}
+                  {testing ? "Testando..." : "Testar todas"}
+                </button>
+                {/* Results */}
+                {proxyResults.length > 0 && (
+                  <div className="space-y-1">
+                    {proxyResults.map((r, i) => (
+                      <div key={i} className={`flex items-center gap-2 text-xs px-2 py-1 rounded-lg ${r.ok ? "bg-[var(--success-soft)]" : "bg-[var(--danger-soft)]"}`}>
+                        {r.ok ? <CheckCircle2 size={12} className="text-[var(--success)] flex-shrink-0" /> : <XCircle size={12} className="text-[var(--danger)] flex-shrink-0" />}
+                        <span className="font-mono text-[11px] truncate flex-1">
+                          {proxyParsed[i] ? `${proxyParsed[i]!.host}:${proxyParsed[i]!.port}` : r.line.slice(0, 30)}
+                        </span>
+                        {r.ip && <span className="text-ink font-medium">{r.ip}</span>}
+                        {r.country && <span className="text-ink-3">{r.country}</span>}
+                        {r.error && <span className="text-[var(--danger)]">{r.error}</span>}
+                        {r.warning && <span className="text-[var(--warning)]">{r.warning}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Config proxy warnings — only when no dialog proxies */}
+          {showConfigProxy && proxyTotal === 0 && !loadingPool && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--warning-soft,var(--warning)/.1)] text-[var(--warning)] text-xs">
+              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+              <span>Nenhuma proxy configurada no agente — contas sairão sem proxy.</span>
+            </div>
+          )}
+
+          {showConfigProxy && proxyIntervalo > 0 && proxyIntervalo < 15 && !loadingPool && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--warning-soft,var(--warning)/.1)] text-[var(--warning)] text-xs">
+              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+              <span>Rotação de {proxyIntervalo} min menor que o ciclo médio (~15 min).</span>
+            </div>
+          )}
+
+          {showConfigProxy && proxyTotal > 0 && !loadingPool && (
+            <div className="flex flex-wrap gap-3 text-xs">
+              <span className="px-2 py-1 rounded-lg bg-surface-hover text-ink-3">
+                Proxies config: <span className="text-ink font-medium">{proxyLivres}/{proxyTotal}</span>
+              </span>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-ink-2 mb-1.5">Link Portal OTP</label>
@@ -215,7 +395,6 @@ export function VpsLoteDialog({ agentId, proxyInfo, modelos, apps, onClose, onCr
             )}
           </div>
 
-          {/* Campos derivados do app — só leitura */}
           {selectedApp && (
             <div className="space-y-2 p-3 rounded-xl bg-surface-hover">
               <div className="flex items-center gap-2 text-xs">
@@ -272,7 +451,7 @@ export function VpsLoteDialog({ agentId, proxyInfo, modelos, apps, onClose, onCr
           </button>
           <button
             onClick={handleSubmit}
-            disabled={submitting || quantidade <= 0 || !appId || (faltam.length > 0 && !loadingPool)}
+            disabled={submitting || quantidade <= 0 || !appId || (faltam.length > 0 && !loadingPool) || proxyBlock}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-primary text-white text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
           >
             {submitting && <Loader2 size={14} className="animate-spin" />}

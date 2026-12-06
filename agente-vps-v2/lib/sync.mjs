@@ -10,7 +10,7 @@ export async function syncComSaas(saasUrl, token, mediaDirs, maxContextos, log, 
   }
 
   try {
-    await fetch(`${saasUrl}/api/ads/sync`, {
+    const res = await fetch(`${saasUrl}/api/ads/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({
@@ -20,9 +20,14 @@ export async function syncComSaas(saasUrl, token, mediaDirs, maxContextos, log, 
         ...extraInfo,
       }),
     });
+    if (res.ok) {
+      const data = await res.json();
+      return data;
+    }
   } catch (err) {
     log("sync_erro", err.message.slice(0, 80));
   }
+  return {};
 }
 
 export async function fetchJobs(saasUrl, token) {
@@ -55,6 +60,20 @@ export async function updateStatus(saasUrl, token, perfilId, status, motivo = nu
       method: "PATCH",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
+    });
+  } catch {}
+}
+
+export async function sendProxyTestResults(saasUrl, token, testId, results) {
+  try {
+    await fetch(`${saasUrl}/api/ads/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        engine: "browser-vps",
+        proxyTestId: testId,
+        proxyTestResults: results,
+      }),
     });
   } catch {}
 }
