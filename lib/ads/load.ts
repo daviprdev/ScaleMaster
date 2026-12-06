@@ -3,9 +3,11 @@ import { isMissingSchemaError } from "@/lib/queue-insights/load";
 import type {
   AdsAgent,
   AdsAgentMedia,
+  AdsAppMeta,
   AdsAvailableProfile,
   AdsContadores,
   AdsLote,
+  AdsModelo,
   AdsPerfil,
   AdsPerfilStatus,
   AdsResponse,
@@ -117,7 +119,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
 
   if (agentErr) {
     if (isMissingSchemaError(agentErr)) {
-      return { available: false, agents: [], lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 } };
+      return { available: false, agents: [], modelos: [], apps: [], lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 } };
     }
     throw agentErr;
   }
@@ -135,6 +137,53 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
     criadoEm: r.created_at,
   }));
 
+  // ── Modelos e Apps ───────────────────────────────────────────
+  const [modeloRes, appRes] = await Promise.all([
+    admin.from("ads_modelos").select("id, nome, ativo, criado_em").eq("user_id", userId).order("criado_em", { ascending: false }),
+    admin.from("ads_apps_meta").select("id, nome, link_add, perfil_destaque, nome_destaque, ativo, criado_em").eq("user_id", userId).order("criado_em", { ascending: false }),
+  ]);
+
+  let modelos: AdsModelo[] = [];
+  if (!modeloRes.error) {
+    const modeloIds = (modeloRes.data ?? []).map((m: { id: string }) => m.id);
+    let poolCounts: Record<string, { perfil: number; story: number; bio: number; legenda: number }> = {};
+    if (modeloIds.length > 0) {
+      const [mc, tc] = await Promise.all([
+        admin.from("ads_midias").select("modelo_id, tipo").in("modelo_id", modeloIds),
+        admin.from("ads_textos").select("modelo_id, tipo").in("modelo_id", modeloIds),
+      ]);
+      for (const m of mc.data ?? []) {
+        const mid = m.modelo_id as string;
+        if (!poolCounts[mid]) poolCounts[mid] = { perfil: 0, story: 0, bio: 0, legenda: 0 };
+        if (m.tipo === "perfil") poolCounts[mid].perfil++;
+        else if (m.tipo === "story") poolCounts[mid].story++;
+      }
+      for (const t of tc.data ?? []) {
+        const mid = t.modelo_id as string;
+        if (!poolCounts[mid]) poolCounts[mid] = { perfil: 0, story: 0, bio: 0, legenda: 0 };
+        if (t.tipo === "bio") poolCounts[mid].bio++;
+        else if (t.tipo === "legenda") poolCounts[mid].legenda++;
+      }
+    }
+    modelos = (modeloRes.data ?? []).map((m: { id: string; nome: string; ativo: boolean; criado_em: string }) => ({
+      id: m.id,
+      nome: m.nome,
+      ativo: m.ativo,
+      criadoEm: m.criado_em,
+      pool: poolCounts[m.id] ?? { perfil: 0, story: 0, bio: 0, legenda: 0 },
+    }));
+  }
+
+  const apps: AdsAppMeta[] = (appRes.data ?? []).map((a: { id: string; nome: string; link_add: string; perfil_destaque: string | null; nome_destaque: string | null; ativo: boolean; criado_em: string }) => ({
+    id: a.id,
+    nome: a.nome,
+    linkAdd: a.link_add,
+    perfilDestaque: a.perfil_destaque,
+    nomeDestaque: a.nome_destaque,
+    ativo: a.ativo,
+    criadoEm: a.criado_em,
+  }));
+
   const { data: loteRows, error: loteErr } = await admin
     .from("ads_lotes")
     .select("id, quantidade, portal_link, link_saas, link_suite, link_sticker, legenda_sticker, nome_destaque, bio, status, criado_em")
@@ -144,7 +193,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
 
   if (loteErr) {
     if (isMissingSchemaError(loteErr)) {
-      return { available: true, agents, lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 } };
+      return { available: true, agents, modelos, apps, lotes: [], contadores: { total: 0, criadas: 0, convites: 0, conectadas: 0, caidas: 0, caiu: 0, rodando: 0, falhas: 0 } };
     }
     throw loteErr;
   }
@@ -248,5 +297,5 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
     };
   });
 
-  return { available: true, agents, lotes, contadores };
+  return { available: true, agents, modelos, apps, lotes, contadores };
 }

@@ -53,6 +53,29 @@ export interface AdsTexto {
   criado_em: string;
 }
 
+export interface AdsModelo {
+  id: string;
+  nome: string;
+  ativo: boolean;
+  criadoEm: string;
+  pool: {
+    perfil: number;
+    story: number;
+    bio: number;
+    legenda: number;
+  };
+}
+
+export interface AdsAppMeta {
+  id: string;
+  nome: string;
+  linkAdd: string;
+  perfilDestaque: string | null;
+  nomeDestaque: string | null;
+  ativo: boolean;
+  criadoEm: string;
+}
+
 export interface AdsLote {
   id: string;
   quantidade: number;
@@ -104,6 +127,8 @@ export interface AdsResponse {
   available: boolean;
   agents: AdsAgent[];
   lotes: AdsLote[];
+  modelos: AdsModelo[];
+  apps: AdsAppMeta[];
   contadores: AdsContadores;
 }
 

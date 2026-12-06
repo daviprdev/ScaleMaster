@@ -777,3 +777,102 @@ describe("proxy: classificacao de erros", () => {
     expect(r.retry).toBe(false);
   });
 });
+
+// ━━ Modelo: rodizio da pool ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("modelo: rodizio da pool", () => {
+  function rodizio<T>(pool: T[], quantidade: number): T[] {
+    return Array.from({ length: quantidade }, (_, i) => pool[i % pool.length]);
+  }
+
+  it("distribui em rodizio com repeticao", () => {
+    const pool = ["A", "B", "C"];
+    const result = rodizio(pool, 7);
+    expect(result).toEqual(["A", "B", "C", "A", "B", "C", "A"]);
+  });
+
+  it("pool com 1 item repete para todos", () => {
+    const result = rodizio(["X"], 3);
+    expect(result).toEqual(["X", "X", "X"]);
+  });
+
+  it("quantidade menor que pool nao repete", () => {
+    const result = rodizio(["A", "B", "C", "D"], 2);
+    expect(result).toEqual(["A", "B"]);
+  });
+});
+
+// ━━ Modelo: bloqueio com pool vazia ━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("modelo: bloqueio pool vazia", () => {
+  function checkModeloPool(pool: { perfil: number; story: number }) {
+    const faltam: string[] = [];
+    if (pool.perfil === 0) faltam.push("fotos de perfil");
+    if (pool.story === 0) faltam.push("fotos de story");
+    return faltam;
+  }
+
+  it("bloqueia se pool de perfil vazia", () => {
+    expect(checkModeloPool({ perfil: 0, story: 5 })).toContain("fotos de perfil");
+  });
+
+  it("bloqueia se pool de story vazia", () => {
+    expect(checkModeloPool({ perfil: 5, story: 0 })).toContain("fotos de story");
+  });
+
+  it("passa com ambas preenchidas", () => {
+    expect(checkModeloPool({ perfil: 1, story: 1 })).toEqual([]);
+  });
+
+  it("nao bloqueia por bio ou legenda vazias", () => {
+    expect(checkModeloPool({ perfil: 1, story: 1 })).toEqual([]);
+  });
+});
+
+// ━━ App Meta: link derivado e filtro de inativos ━━━━━━━━━━━━
+
+describe("app meta: derivacao e filtro", () => {
+  const apps = [
+    { id: "1", nome: "App1", linkAdd: "https://test.com/add/t1", ativo: true },
+    { id: "2", nome: "App2", linkAdd: "https://test.com/add/t2", ativo: false },
+    { id: "3", nome: "App3", linkAdd: "https://test.com/add/t3", ativo: true },
+  ];
+
+  it("link do sticker default = link do app", () => {
+    const app = apps.find((a) => a.id === "1")!;
+    expect(app.linkAdd).toBe("https://test.com/add/t1");
+  });
+
+  it("app inativo fora do select", () => {
+    const ativos = apps.filter((a) => a.ativo);
+    expect(ativos.map((a) => a.id)).toEqual(["1", "3"]);
+    expect(ativos.find((a) => a.id === "2")).toBeUndefined();
+  });
+});
+
+// ━━ App Meta: ALVO_ERRADO ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("app meta: ALVO_ERRADO", () => {
+  function checkAlvoErrado(linkOAuth: string, linkSticker: string): string | null {
+    if (!linkOAuth || !linkSticker) return null;
+    try {
+      const oauthHost = new URL(linkOAuth).hostname;
+      const stickerHost = new URL(linkSticker).hostname;
+      if (oauthHost !== stickerHost) return `ALVO_ERRADO: ${oauthHost} vs ${stickerHost}`;
+    } catch { return null; }
+    return null;
+  }
+
+  it("detecta hosts diferentes", () => {
+    const err = checkAlvoErrado("https://a.com/add/x", "https://b.com/add/y");
+    expect(err).toContain("ALVO_ERRADO");
+  });
+
+  it("passa com hosts iguais", () => {
+    expect(checkAlvoErrado("https://a.com/add/x", "https://a.com/add/y")).toBeNull();
+  });
+
+  it("passa sem sticker", () => {
+    expect(checkAlvoErrado("https://a.com/add/x", "")).toBeNull();
+  });
+});

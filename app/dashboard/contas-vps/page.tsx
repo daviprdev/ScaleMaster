@@ -92,6 +92,8 @@ export default function ContasVpsPage() {
   const contadores = data?.contadores ?? EMPTY_CONTADORES;
   const agents = data?.agents ?? [];
   const lotes = data?.lotes ?? [];
+  const modelos = data?.modelos ?? [];
+  const apps = data?.apps ?? [];
   const agent = agents[0] ?? null;
   const temLoteAtivo = lotes.some((l) => l.status === "pendente" || l.perfis.some((p) => ["fila", "criando", "conectando", "aguardando_otp", "convite"].includes(p.status)));
 
@@ -319,6 +321,8 @@ export default function ContasVpsPage() {
         <VpsLoteDialog
           agentId={agent.id}
           proxyInfo={agent.proxyInfo}
+          modelos={modelos}
+          apps={apps}
           onClose={() => setLoteOpen(false)}
           onCreated={() => { setLoteOpen(false); fetchData(); }}
         />

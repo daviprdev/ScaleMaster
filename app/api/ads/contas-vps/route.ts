@@ -11,15 +11,6 @@ function isUrl(v: string): boolean {
   try { new URL(v); return true; } catch { return false; }
 }
 
-function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
 export async function POST(req: NextRequest) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -36,21 +27,12 @@ export async function POST(req: NextRequest) {
   }
 
   const portalLink = typeof body.portalLink === "string" ? body.portalLink.trim() : "";
-  const linkSaas = typeof body.linkSaas === "string" ? body.linkSaas.trim() : "";
-  const linkOAuth = typeof body.linkOAuth === "string" ? body.linkOAuth.trim() : "";
+  const modeloId = typeof body.modeloId === "string" ? body.modeloId.trim() : "";
+  const appId = typeof body.appId === "string" ? body.appId.trim() : "";
   const linkSticker = typeof body.linkSticker === "string" ? body.linkSticker.trim() : "";
-  const linkSuite = typeof body.linkSuite === "string" ? body.linkSuite.trim() : "";
-  const legendaSticker = typeof body.legendaSticker === "string" ? body.legendaSticker.trim() : null;
   const nomeDestaque = typeof body.nomeDestaque === "string" ? body.nomeDestaque.trim() : null;
 
   if (!isUrl(portalLink)) return NextResponse.json({ error: "Portal link inválido." }, { status: 400 });
-  if (!isUrl(linkSaas)) return NextResponse.json({ error: "Link SaaS inválido." }, { status: 400 });
-  if (linkSticker && !linkSticker.startsWith("https://")) {
-    return NextResponse.json({ error: "Link do sticker deve começar com https://" }, { status: 400 });
-  }
-  if (linkOAuth && !isUrl(linkOAuth)) {
-    return NextResponse.json({ error: "Link OAuth inválido." }, { status: 400 });
-  }
 
   const agentId = typeof body.agentId === "string" ? body.agentId : "";
   if (!agentId) return NextResponse.json({ error: "Agente não informado." }, { status: 400 });
@@ -73,46 +55,85 @@ export async function POST(req: NextRequest) {
   }
   if (!agent) return NextResponse.json({ error: "Agente não encontrado." }, { status: 404 });
 
-  // ── Buscar mídias e textos livres da pool ────────────────────
+  // ── Buscar app meta ─────────────────────────────────────────
+  let linkSaas = "";
+  let linkOAuth = "";
+  let perfilDestaque: string | null = null;
+  let nomeDestaqueApp: string | null = null;
+
+  if (appId) {
+    const { data: app, error: appErr } = await admin
+      .from("ads_apps_meta")
+      .select("id, link_add, perfil_destaque, nome_destaque, ativo")
+      .eq("id", appId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (appErr) return NextResponse.json({ error: appErr.message }, { status: 500 });
+    if (!app) return NextResponse.json({ error: "App não encontrado." }, { status: 404 });
+    if (!app.ativo) return NextResponse.json({ error: "App inativo." }, { status: 400 });
+
+    linkSaas = app.link_add;
+    linkOAuth = app.link_add;
+    perfilDestaque = app.perfil_destaque;
+    nomeDestaqueApp = app.nome_destaque;
+  } else {
+    linkSaas = typeof body.linkSaas === "string" ? body.linkSaas.trim() : "";
+  }
+
+  if (!isUrl(linkSaas)) return NextResponse.json({ error: "Link OAuth inválido." }, { status: 400 });
+
+  // ── Validar ALVO_ERRADO ─────────────────────────────────────
+  if (linkSticker && linkOAuth) {
+    try {
+      const oauthHost = new URL(linkOAuth).hostname;
+      const stickerHost = new URL(linkSticker).hostname;
+      if (oauthHost !== stickerHost) {
+        return NextResponse.json({
+          error: `ALVO_ERRADO: OAuth aponta para ${oauthHost} mas sticker para ${stickerHost}`,
+        }, { status: 400 });
+      }
+    } catch {}
+  }
+
+  // ── Buscar pool de mídia e texto ────────────────────────────
+  const modeloFilter = modeloId ? { modelo_id: modeloId } : {};
+
+  const basePerfilQ = admin.from("ads_midias").select("id, public_url").eq("user_id", user.id).eq("tipo", "perfil").order("criado_em");
+  const baseStoryQ = admin.from("ads_midias").select("id, public_url").eq("user_id", user.id).eq("tipo", "story").order("criado_em");
+  const baseBioQ = admin.from("ads_textos").select("id, texto").eq("user_id", user.id).eq("tipo", "bio").order("criado_em");
+  const baseLegendaQ = admin.from("ads_textos").select("id, texto").eq("user_id", user.id).eq("tipo", "legenda").order("criado_em");
+
   const [perfilPool, storyPool, bioPool, legendaPool] = await Promise.all([
-    admin.from("ads_midias").select("id, public_url").eq("user_id", user.id).eq("tipo", "perfil").eq("estado", "livre").order("criado_em"),
-    admin.from("ads_midias").select("id, public_url").eq("user_id", user.id).eq("tipo", "story").eq("estado", "livre").order("criado_em"),
-    admin.from("ads_textos").select("id, texto").eq("user_id", user.id).eq("tipo", "bio").eq("estado", "livre").order("criado_em"),
-    admin.from("ads_textos").select("id, texto").eq("user_id", user.id).eq("tipo", "legenda").eq("estado", "livre").order("criado_em"),
+    modeloId ? basePerfilQ.eq("modelo_id", modeloId) : basePerfilQ,
+    modeloId ? baseStoryQ.eq("modelo_id", modeloId) : baseStoryQ,
+    modeloId ? baseBioQ.eq("modelo_id", modeloId) : baseBioQ,
+    modeloId ? baseLegendaQ.eq("modelo_id", modeloId) : baseLegendaQ,
   ]);
 
-  // ── Verificar estoque ────────────────────────────────────────
-  const faltam: string[] = [];
-  const nPerfil = (perfilPool.data ?? []).length;
-  const nStory = (storyPool.data ?? []).length;
-  const nBio = (bioPool.data ?? []).length;
-  const nLegenda = (legendaPool.data ?? []).length;
+  const perfilItems = perfilPool.data ?? [];
+  const storyItems = storyPool.data ?? [];
+  const bioItems = bioPool.data ?? [];
+  const legendaItems = legendaPool.data ?? [];
 
-  if (nPerfil < quantidade) faltam.push(`${quantidade - nPerfil} fotos de perfil`);
-  if (nStory < quantidade) faltam.push(`${quantidade - nStory} fotos de story`);
-  if (nBio < quantidade) faltam.push(`${quantidade - nBio} bios`);
-  if (nLegenda < quantidade) faltam.push(`${quantidade - nLegenda} legendas`);
+  // ── Verificar estoque — bloqueia só se pool vazia (perfil ou story) ──
+  const faltam: string[] = [];
+  if (perfilItems.length === 0) faltam.push("fotos de perfil");
+  if (storyItems.length === 0) faltam.push("fotos de story");
 
   if (faltam.length) {
-    return NextResponse.json({ error: `Faltam: ${faltam.join(", ")}` }, { status: 400 });
+    return NextResponse.json({ error: `Pool vazia: ${faltam.join(", ")}` }, { status: 400 });
   }
 
-  // ── Sortear sem repetição ────────────────────────────────────
-  const perfis = shuffle(perfilPool.data!).slice(0, quantidade);
-  const stories = shuffle(storyPool.data!).slice(0, quantidade);
-  const bios = shuffle(bioPool.data!).slice(0, quantidade);
-  const legendas = shuffle(legendaPool.data!).slice(0, quantidade);
-
-  // ── Verificar ALVO_ERRADO ────────────────────────────────────
-  if (linkOAuth && linkSticker && linkOAuth !== linkSticker) {
-    const oauthHost = new URL(linkOAuth).hostname;
-    const stickerHost = new URL(linkSticker).hostname;
-    if (oauthHost !== stickerHost) {
-      return NextResponse.json({
-        error: `ALVO_ERRADO: OAuth aponta para ${oauthHost} mas sticker para ${stickerHost}`,
-      }, { status: 400 });
-    }
-  }
+  // ── Distribuição em rodízio (repetição permitida) ───────────
+  const perfis = Array.from({ length: quantidade }, (_, i) => perfilItems[i % perfilItems.length]);
+  const stories = Array.from({ length: quantidade }, (_, i) => storyItems[i % storyItems.length]);
+  const bios = bioItems.length > 0
+    ? Array.from({ length: quantidade }, (_, i) => bioItems[i % bioItems.length])
+    : Array.from({ length: quantidade }, () => ({ id: null, texto: "" }));
+  const legendas = legendaItems.length > 0
+    ? Array.from({ length: quantidade }, (_, i) => legendaItems[i % legendaItems.length])
+    : Array.from({ length: quantidade }, () => ({ id: null, texto: "" }));
 
   // ── Criar lote ───────────────────────────────────────────────
   const { data: lote, error: loteErr } = await admin
@@ -122,18 +143,20 @@ export async function POST(req: NextRequest) {
       quantidade,
       portal_link: portalLink,
       link_saas: linkSaas,
-      link_suite: linkSuite || "https://business.facebook.com",
+      link_suite: "https://business.facebook.com",
       link_sticker: linkSticker || null,
-      legenda_sticker: legendaSticker,
+      legenda_sticker: null,
       nome_destaque: nomeDestaque,
       bio: null,
+      modelo_id: modeloId || null,
+      app_id: appId || null,
     })
     .select("id")
     .single();
 
   if (loteErr) {
     if (isMissingSchemaError(loteErr)) {
-      return NextResponse.json({ error: "Falta aplicar o SQL supabase/ads_contas.sql no Supabase." }, { status: 503 });
+      return NextResponse.json({ error: "Falta aplicar o SQL supabase/ads_modelos_apps.sql no Supabase." }, { status: 503 });
     }
     return NextResponse.json({ error: loteErr.message }, { status: 500 });
   }
@@ -150,9 +173,11 @@ export async function POST(req: NextRequest) {
       linkSaas,
       linkOAuth: linkOAuth || undefined,
       linkSticker: linkSticker || undefined,
-      legendaSticker: legendas[i].texto,
+      legendaSticker: legendas[i].texto || undefined,
       nomeDestaque,
-      bio: bios[i].texto,
+      perfilDestaque: perfilDestaque || undefined,
+      nomeDestaqueApp: nomeDestaqueApp || undefined,
+      bio: bios[i].texto || undefined,
       fotoPerfil: perfis[i].public_url,
       fotoStory: stories[i].public_url,
     })),
@@ -180,8 +205,8 @@ export async function POST(req: NextRequest) {
     lote_id: lote.id,
     midia_perfil_id: perfis[i].id,
     midia_story_id: stories[i].id,
-    texto_bio_id: bios[i].id,
-    texto_legenda_id: legendas[i].id,
+    texto_bio_id: bios[i].id ?? undefined,
+    texto_legenda_id: legendas[i].id ?? undefined,
   }));
 
   const { error: perfisErr } = await admin
@@ -194,15 +219,6 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ error: perfisErr.message }, { status: 500 });
   }
-
-  // ── Marcar mídias e textos como usados ───────────────────────
-  const midiaIds = [...perfis, ...stories].map((m) => m.id);
-  const textoIds = [...bios, ...legendas].map((t) => t.id);
-
-  await Promise.all([
-    admin.from("ads_midias").update({ estado: "usada" }).in("id", midiaIds),
-    admin.from("ads_textos").update({ estado: "usada" }).in("id", textoIds),
-  ]);
 
   return NextResponse.json({ loteId: lote.id, perfis: perfilInserts.length });
 }
