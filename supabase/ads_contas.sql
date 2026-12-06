@@ -30,6 +30,7 @@ alter table public.emulator_agents add column if not exists kind  text    not nu
 alter table public.emulator_agents add column if not exists slots integer;
 alter table public.emulator_agents add column if not exists media jsonb   not null default '[]'::jsonb;
 alter table public.emulator_agents add column if not exists ads_profiles jsonb not null default '[]'::jsonb;
+alter table public.emulator_agents add column if not exists proxy_info jsonb not null default '{}'::jsonb;
 
 alter table public.emulator_agents enable row level security;
 revoke all on public.emulator_agents from anon, authenticated;
@@ -102,6 +103,7 @@ create table if not exists public.ads_perfis (
 );
 
 alter table public.ads_perfis add column if not exists ads_profile_id text;
+alter table public.ads_perfis add column if not exists proxy_ip text;
 
 create index if not exists ix_ads_perfis_lote on public.ads_perfis(lote_id, status);
 

@@ -4,6 +4,7 @@
   "proxyPool": [
     "http://usuario:senha@host:porta"
   ],
+  "proxyIntervaloMin": 0,
   "perfilAlvo": "nome_do_perfil_alvo",
   "nomeDestaque": "Link",
   "linkSaas": "https://scalemaster.tech/add/SEU_TOKEN",

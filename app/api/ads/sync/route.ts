@@ -48,6 +48,14 @@ export async function POST(req: NextRequest) {
     updates.media = body.media;
   }
 
+  if (typeof body.proxyTotal === "number" || typeof body.proxyLivres === "number") {
+    updates.proxy_info = {
+      total: typeof body.proxyTotal === "number" ? body.proxyTotal : 0,
+      livres: typeof body.proxyLivres === "number" ? body.proxyLivres : 0,
+      intervaloMin: typeof body.proxyIntervaloMin === "number" ? body.proxyIntervaloMin : 0,
+    };
+  }
+
   const { error } = await admin
     .from("emulator_agents")
     .update(updates)

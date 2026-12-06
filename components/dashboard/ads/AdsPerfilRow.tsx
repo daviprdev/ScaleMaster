@@ -11,10 +11,14 @@ import {
   User,
   KeyRound,
   Send,
+  Shield,
+  ShieldCheck,
+  ShieldAlert,
 } from "lucide-react";
 
 interface Props {
   perfil: AdsPerfil;
+  loteIps: Set<string>;
   onContinue: () => void;
   onSubmitOtp?: (otp: string) => Promise<void>;
   onRemove: () => void;
@@ -68,10 +72,18 @@ function StepBar({ steps }: { steps: unknown[] }) {
   );
 }
 
-export function AdsPerfilRow({ perfil, onContinue, onSubmitOtp, onRemove }: Props) {
+function proxyShield(ip: string | null, loteIps: Set<string>) {
+  if (!ip) return { icon: Shield, color: "text-ink-3", title: "Sem IP" };
+  const count = [...loteIps].filter((v) => v === ip).length;
+  if (count <= 1) return { icon: ShieldCheck, color: "text-[var(--success)]", title: `IP único: ${ip}` };
+  return { icon: ShieldAlert, color: "text-[var(--danger)]", title: `IP repetido: ${ip} (${count}×)` };
+}
+
+export function AdsPerfilRow({ perfil, loteIps, onContinue, onSubmitOtp, onRemove }: Props) {
   const [otpValue, setOtpValue] = useState("");
   const [otpSending, setOtpSending] = useState(false);
   const isAlert = perfil.motivo && MOTIVOS_ALERTA.includes(perfil.motivo);
+  const shield = proxyShield(perfil.proxyIp, loteIps);
 
   return (
     <div className={cn(
@@ -85,6 +97,11 @@ export function AdsPerfilRow({ perfil, onContinue, onSubmitOtp, onRemove }: Prop
         ) : (
           <User size={14} className="text-ink-3" />
         )}
+      </div>
+
+      {/* Proxy shield */}
+      <div className={cn("flex-shrink-0", shield.color)} title={shield.title}>
+        <shield.icon size={14} />
       </div>
 
       {/* Perfil ID */}

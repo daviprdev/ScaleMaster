@@ -9,7 +9,7 @@ import { criarConta } from "./criar-conta.mjs";
 import { montarConta } from "./montar-conta.mjs";
 import { gerarFingerprint, carregarFingerprint, salvarFingerprint, perfilDir } from "../lib/perfil.mjs";
 import { gerarScriptFingerprint } from "../lib/fingerprint.mjs";
-import { testarProxy, verificarIpNoBrowser } from "../lib/proxy.mjs";
+import { alocarProxy, queimarProxy, testarProxyLinha, verificarIpNoBrowser } from "../lib/proxy.mjs";
 import { updateStatus, enviarDadosConta } from "../lib/sync.mjs";
 import { ts } from "../lib/util.mjs";
 
@@ -24,6 +24,8 @@ function mapErro(err) {
 
   // Proxy ou rede: reagenda com nova sessão
   if (msg.includes("PROXY_MORTA")) return { status: "fila", motivo: "proxy_morta", retry: true };
+  if (msg.includes("PROXY_ROTANDO")) return { status: "fila", motivo: "proxy_rotando", retry: true };
+  if (msg.includes("PROXY_ESGOTADA")) return { status: "fila", motivo: "proxy_esgotada", retry: false };
   if (/net::|ERR_|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|PROXY_FAIL/.test(msg)) return { status: "fila", motivo: "rede", retry: true };
 
   // Timeout de seletor: uma nova tentativa, depois falha
@@ -52,6 +54,7 @@ export async function novaConta({
   const {
     saasUrl, token, proxyPool, headless, xvfbDisplay,
     codigoResgate, mediaPerfil, mediaStory,
+    _proxyQueimadas: queimadas,
   } = config;
 
   const portalLink = input.portalLink || config.portalLink;
@@ -76,7 +79,39 @@ export async function novaConta({
     await salvarFingerprint(perfilId, fp);
   }
 
-  const proxy = await testarProxy(proxyPool, perfilId, log);
+  // ── Proxy estático: 1 linha = 1 conta ──────────────────────
+  let proxy = null;
+  let proxyTestIp = null;
+  const MAX_PROXY_RETRIES = 3;
+
+  if (proxyPool?.length && queimadas) {
+    let found = false;
+    for (let attempt = 0; attempt < MAX_PROXY_RETRIES; attempt++) {
+      const alloc = alocarProxy(proxyPool, queimadas);
+      if (!alloc) {
+        throw new Error("PROXY_ESGOTADA");
+      }
+      const test = await testarProxyLinha(alloc.url, log);
+      if (!test.ok) {
+        log("proxy", `Linha ${alloc.index} morta (${test.error}) — queimando`);
+        queimarProxy(alloc.parsed, queimadas);
+        continue;
+      }
+      proxy = alloc.parsed;
+      proxyTestIp = test.ip;
+      queimarProxy(alloc.parsed, queimadas);
+      found = true;
+
+      if (test.warning === "PORT_ROTATIVO") {
+        log("proxy", `Aviso: port rotativo em ${proxy.host}:${proxy.port}`);
+      }
+      break;
+    }
+    if (!found) {
+      throw new Error("PROXY_MORTA");
+    }
+  }
+
   const proxyOpt = proxy
     ? {
         server: `${proxy.protocol || "http"}://${proxy.host}:${proxy.port}`,
@@ -97,7 +132,7 @@ export async function novaConta({
   let dados = null;
 
   try {
-    log("launch", `Perfil ${perfilId.slice(0, 8)} | proxy ${proxy?.host || "sem"} | sessão ${proxy?.sessao?.slice(0, 8) || "—"}`);
+    log("launch", `Perfil ${perfilId.slice(0, 8)} | proxy ${proxy?.host || "sem"}:${proxy?.port || "—"} | IP teste ${proxyTestIp || "—"}`);
     await updateStatus(saasUrl, token, perfilId, "criando");
 
     const launchArgs = [
@@ -135,7 +170,10 @@ export async function novaConta({
 
     const page = context.pages()[0] || await context.newPage();
 
-    const ipCheck = await verificarIpNoBrowser(page, log);
+    const ipCheck = await verificarIpNoBrowser(page, proxyTestIp, log);
+    if (ipCheck.error === "PROXY_ROTANDO") {
+      throw new Error("PROXY_ROTANDO");
+    }
     if (!ipCheck.ok && proxy) {
       throw new Error("PROXY_MORTA");
     }
@@ -175,7 +213,7 @@ export async function novaConta({
       birthday: dados.birthday,
       nome: dados.nome,
       proxy: proxyStr,
-      sessaoProxy: proxy?.sessao || null,
+      proxyIp: proxyTestIp || ipCheck.ip || null,
       fingerprint: fp,
       cookies: cookies.length > 0 ? JSON.stringify(cookies) : null,
       criadoEm: ts(),

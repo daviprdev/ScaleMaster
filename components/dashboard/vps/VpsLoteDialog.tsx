@@ -1,11 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { X, Loader2, AlertCircle } from "lucide-react";
-import type { AdsPoolContagem } from "@/lib/ads/types";
+import { X, Loader2, AlertCircle, AlertTriangle } from "lucide-react";
+import type { AdsPoolContagem, AdsAgentProxyInfo } from "@/lib/ads/types";
 
 interface Props {
   agentId: string;
+  proxyInfo?: AdsAgentProxyInfo;
   onClose: () => void;
   onCreated: () => void;
 }
@@ -17,7 +18,7 @@ const EMPTY: AdsPoolContagem = {
   legenda: { livre: 0, usada: 0 },
 };
 
-export function VpsLoteDialog({ agentId, onClose, onCreated }: Props) {
+export function VpsLoteDialog({ agentId, proxyInfo, onClose, onCreated }: Props) {
   const [quantidade, setQuantidade] = useState(5);
   const [portalLink, setPortalLink] = useState("https://portalapi.shop/mail");
   const [linkSaas, setLinkSaas] = useState("");
@@ -38,11 +39,16 @@ export function VpsLoteDialog({ agentId, onClose, onCreated }: Props) {
       .finally(() => setLoadingPool(false));
   }, []);
 
+  const proxyLivres = proxyInfo?.livres ?? 0;
+  const proxyTotal = proxyInfo?.total ?? 0;
+  const proxyIntervalo = proxyInfo?.intervaloMin ?? 0;
+
   const faltam: string[] = [];
   if (contagem.perfil.livre < quantidade) faltam.push(`${quantidade - contagem.perfil.livre} fotos de perfil`);
   if (contagem.story.livre < quantidade) faltam.push(`${quantidade - contagem.story.livre} fotos de story`);
   if (contagem.bio.livre < quantidade) faltam.push(`${quantidade - contagem.bio.livre} bios`);
   if (contagem.legenda.livre < quantidade) faltam.push(`${quantidade - contagem.legenda.livre} legendas`);
+  if (proxyTotal > 0 && proxyLivres < quantidade) faltam.push(`${quantidade - proxyLivres} proxies`);
 
   const handleSubmit = async () => {
     setSubmitting(true);
@@ -106,6 +112,11 @@ export function VpsLoteDialog({ agentId, onClose, onCreated }: Props) {
               <span className="px-2 py-1 rounded-lg bg-surface-hover text-ink-3">
                 Legenda: <span className="text-ink font-medium">{contagem.legenda.livre}</span>
               </span>
+              {proxyTotal > 0 && (
+                <span className="px-2 py-1 rounded-lg bg-surface-hover text-ink-3">
+                  Proxies: <span className="text-ink font-medium">{proxyLivres}/{proxyTotal}</span>
+                </span>
+              )}
             </div>
           )}
 
@@ -113,6 +124,20 @@ export function VpsLoteDialog({ agentId, onClose, onCreated }: Props) {
             <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-xs">
               <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
               <span>Faltam: {faltam.join(", ")}. Adicione no pool antes de criar o lote.</span>
+            </div>
+          )}
+
+          {proxyTotal === 0 && !loadingPool && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--warning-soft,var(--warning)/.1)] text-[var(--warning)] text-xs">
+              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+              <span>Nenhuma proxy configurada no agente — contas sairão sem proxy.</span>
+            </div>
+          )}
+
+          {proxyIntervalo > 0 && proxyIntervalo < 15 && !loadingPool && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--warning-soft,var(--warning)/.1)] text-[var(--warning)] text-xs">
+              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+              <span>Rotação de {proxyIntervalo} min menor que o ciclo médio (~15 min).</span>
             </div>
           )}
 

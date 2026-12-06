@@ -32,6 +32,16 @@ function parseMedia(raw: unknown): AdsAgentMedia {
   return { story, perfil };
 }
 
+function parseProxyInfo(raw: unknown): { total: number; livres: number; intervaloMin: number } {
+  if (!raw || typeof raw !== "object") return { total: 0, livres: 0, intervaloMin: 0 };
+  const r = raw as Record<string, unknown>;
+  return {
+    total: typeof r.total === "number" ? r.total : 0,
+    livres: typeof r.livres === "number" ? r.livres : 0,
+    intervaloMin: typeof r.intervaloMin === "number" ? r.intervaloMin : 0,
+  };
+}
+
 function parseAdsProfiles(raw: unknown): AdsAvailableProfile[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -52,6 +62,7 @@ interface AgentRow {
   slots: number | null;
   media: unknown;
   ads_profiles: unknown;
+  proxy_info: unknown;
   last_seen_at: string | null;
   created_at: string;
 }
@@ -70,6 +81,7 @@ interface PerfilRow {
   midia_story: { public_url: string } | null;
   texto_bio: { texto: string } | null;
   texto_legenda: { texto: string } | null;
+  proxy_ip: string | null;
 }
 
 interface JobRow {
@@ -98,7 +110,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
 
   const { data: agentRows, error: agentErr } = await admin
     .from("emulator_agents")
-    .select("id, hostname, agent_version, slots, media, ads_profiles, last_seen_at, created_at")
+    .select("id, hostname, agent_version, slots, media, ads_profiles, proxy_info, last_seen_at, created_at")
     .eq("user_id", userId)
     .eq("kind", "ads")
     .order("last_seen_at", { ascending: false, nullsFirst: false });
@@ -119,6 +131,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
     slots: r.slots,
     media: parseMedia(r.media),
     adsProfiles: parseAdsProfiles(r.ads_profiles),
+    proxyInfo: parseProxyInfo(r.proxy_info),
     criadoEm: r.created_at,
   }));
 
@@ -144,7 +157,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
   if (loteIds.length > 0) {
     const { data: pRows, error: pErr } = await admin
       .from("ads_perfis")
-      .select("id, job_id, lote_id, perfil_id, ads_profile_id, username, status, motivo, criado_em, midia_perfil:ads_midias!midia_perfil_id(public_url), midia_story:ads_midias!midia_story_id(public_url), texto_bio:ads_textos!texto_bio_id(texto), texto_legenda:ads_textos!texto_legenda_id(texto)")
+      .select("id, job_id, lote_id, perfil_id, ads_profile_id, username, status, motivo, criado_em, proxy_ip, midia_perfil:ads_midias!midia_perfil_id(public_url), midia_story:ads_midias!midia_story_id(public_url), texto_bio:ads_textos!texto_bio_id(texto), texto_legenda:ads_textos!texto_legenda_id(texto)")
       .in("lote_id", loteIds)
       .order("criado_em", { ascending: true });
 
@@ -188,6 +201,7 @@ export async function loadAds(admin: SupabaseClient, userId: string): Promise<Ad
           midiaStoryUrl: p.midia_story?.public_url ?? null,
           textoBio: p.texto_bio?.texto ?? null,
           textoLegenda: p.texto_legenda?.texto ?? null,
+          proxyIp: p.proxy_ip ?? null,
         };
 
         contadores.total++;

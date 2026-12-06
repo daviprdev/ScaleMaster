@@ -27,6 +27,7 @@ export interface AdsPerfil {
   midiaStoryUrl: string | null;
   textoBio: string | null;
   textoLegenda: string | null;
+  proxyIp: string | null;
 }
 
 export interface AdsPoolContagem {
@@ -67,6 +68,12 @@ export interface AdsLote {
   perfis: AdsPerfil[];
 }
 
+export interface AdsAgentProxyInfo {
+  total: number;
+  livres: number;
+  intervaloMin: number;
+}
+
 export interface AdsAgent {
   id: string;
   online: boolean;
@@ -76,6 +83,7 @@ export interface AdsAgent {
   slots: number | null;
   media: AdsAgentMedia;
   adsProfiles: AdsAvailableProfile[];
+  proxyInfo: AdsAgentProxyInfo;
   criadoEm: string;
 }
 
@@ -126,6 +134,9 @@ export const MOTIVOS_ALERTA: string[] = [
   "CAPTCHA",
   "OTP_TIMEOUT",
   "PROXY_FORA",
+  "PROXY_MORTA",
+  "PROXY_ROTANDO",
+  "PROXY_ESGOTADA",
   "PROFISSIONAL_FALHOU",
   "SESSAO_NAO_EXPORTADA",
 ];

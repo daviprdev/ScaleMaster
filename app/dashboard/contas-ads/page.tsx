@@ -266,10 +266,13 @@ export default function ContasAdsPage() {
             </span>
           </div>
           <div className="divide-y divide-line">
-            {lote.perfis.map((perfil) => (
+            {(() => {
+              const loteIps = new Set(lote.perfis.map((p) => p.proxyIp).filter(Boolean) as string[]);
+              return lote.perfis.map((perfil) => (
               <AdsPerfilRow
                 key={perfil.id}
                 perfil={perfil}
+                loteIps={loteIps}
                 onContinue={async () => {
                   await fetch(`/api/ads/contas/${perfil.id}/continuar`, { method: "POST" });
                   fetchData();
@@ -292,7 +295,8 @@ export default function ContasAdsPage() {
                   fetchData();
                 }}
               />
-            ))}
+            ));
+            })()}
             {lote.perfis.length === 0 && (
               <div className="px-5 py-8 text-center text-sm text-ink-3">Nenhum perfil no lote</div>
             )}

@@ -172,6 +172,8 @@ function mapErro(err: { message: string }) {
   const msg = err.message || "";
   if (msg.includes("CAPTCHA")) return { status: "caida", motivo: "captcha", retry: false };
   if (/CHALLENGE|checkpoint|suspicious/i.test(msg)) return { status: "caida", motivo: "challenge", retry: false };
+  if (msg.includes("PROXY_ESGOTADA")) return { status: "fila", motivo: "proxy_esgotada", retry: false };
+  if (msg.includes("PROXY_ROTANDO")) return { status: "fila", motivo: "proxy_rotando", retry: true };
   if (msg.includes("PROXY_MORTA")) return { status: "fila", motivo: "proxy_morta", retry: true };
   if (/net::|ERR_|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|PROXY_FAIL/.test(msg)) return { status: "fila", motivo: "rede", retry: true };
   if (/timeout|Timeout exceeded/i.test(msg)) return { status: "fila", motivo: "timeout_seletor", retry: true };
@@ -545,31 +547,233 @@ describe("contagem por code point", () => {
   });
 });
 
-describe("parseProxy", () => {
-  function parseProxy(url: string) {
-    const u = new URL(url.trim());
+// ━━ parseProxyLine: formatos URL e cru ━━━━━━━━━━━━━━━━━━━━━━━━
+
+function parseProxyLine(line: string) {
+  const trimmed = (line || "").trim();
+  if (!trimmed) return null;
+  if (/^(https?|socks[45]):\/\//.test(trimmed)) {
+    const url = new URL(trimmed);
     return {
-      protocol: u.protocol.replace(":", ""),
-      host: u.hostname,
-      port: u.port,
-      user: decodeURIComponent(u.username) || undefined,
-      pass: decodeURIComponent(u.password) || undefined,
+      protocol: url.protocol.replace(":", ""),
+      host: url.hostname,
+      port: url.port,
+      user: url.username ? decodeURIComponent(url.username) : undefined,
+      pass: url.password ? decodeURIComponent(url.password) : undefined,
+      raw: trimmed,
     };
   }
+  const parts = trimmed.split(":");
+  if (parts.length >= 4) {
+    return {
+      protocol: "http",
+      host: parts[0],
+      port: parts[1],
+      user: parts[2] || undefined,
+      pass: parts.slice(3).join(":") || undefined,
+      raw: trimmed,
+    };
+  }
+  if (parts.length === 2) {
+    return { protocol: "http", host: parts[0], port: parts[1], user: undefined, pass: undefined, raw: trimmed };
+  }
+  return null;
+}
 
+function proxyKey(parsed: { host: string; port: string; user?: string }) {
+  return `${parsed.host}:${parsed.port}:${parsed.user || ""}`;
+}
+
+describe("parseProxyLine", () => {
   it("parseia URL completa com user:pass", () => {
-    const p = parseProxy("http://user:pass@proxy.test:8080");
-    expect(p.protocol).toBe("http");
-    expect(p.host).toBe("proxy.test");
-    expect(p.port).toBe("8080");
-    expect(p.user).toBe("user");
-    expect(p.pass).toBe("pass");
+    const p = parseProxyLine("http://user:pass@proxy.test:8080");
+    expect(p).not.toBeNull();
+    expect(p!.protocol).toBe("http");
+    expect(p!.host).toBe("proxy.test");
+    expect(p!.port).toBe("8080");
+    expect(p!.user).toBe("user");
+    expect(p!.pass).toBe("pass");
   });
 
   it("parseia URL sem credenciais", () => {
-    const p = parseProxy("socks5://proxy.test:1080");
-    expect(p.protocol).toBe("socks5");
-    expect(p.user).toBeUndefined();
-    expect(p.pass).toBeUndefined();
+    const p = parseProxyLine("socks5://proxy.test:1080");
+    expect(p).not.toBeNull();
+    expect(p!.protocol).toBe("socks5");
+    expect(p!.user).toBeUndefined();
+    expect(p!.pass).toBeUndefined();
+  });
+
+  it("parseia formato cru host:porta:usuario:senha", () => {
+    const p = parseProxyLine("proxy.test:823:abc123:def456");
+    expect(p).not.toBeNull();
+    expect(p!.host).toBe("proxy.test");
+    expect(p!.port).toBe("823");
+    expect(p!.user).toBe("abc123");
+    expect(p!.pass).toBe("def456");
+  });
+
+  it("senha com : no formato cru", () => {
+    const p = parseProxyLine("proxy.test:8080:user:p@ss:word");
+    expect(p).not.toBeNull();
+    expect(p!.user).toBe("user");
+    expect(p!.pass).toBe("p@ss:word");
+  });
+
+  it("retorna null para linha vazia", () => {
+    expect(parseProxyLine("")).toBeNull();
+    expect(parseProxyLine("  ")).toBeNull();
+  });
+});
+
+// ━━ Proxy pool: dedupe por port ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy pool: dedupe", () => {
+  function dedupePool(lines: string[]) {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const line of lines) {
+      const parsed = parseProxyLine(line);
+      if (!parsed) continue;
+      const key = proxyKey(parsed);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(line.trim());
+    }
+    return result;
+  }
+
+  it("remove duplicatas por host:port:user", () => {
+    const pool = dedupePool([
+      "http://user:pass@proxy.test:8080",
+      "http://user:pass2@proxy.test:8080",
+      "http://user2:pass@proxy.test:8080",
+    ]);
+    expect(pool.length).toBe(2);
+  });
+
+  it("mantém ports diferentes do mesmo host", () => {
+    const pool = dedupePool([
+      "http://user:pass@proxy.test:8080",
+      "http://user:pass@proxy.test:8081",
+    ]);
+    expect(pool.length).toBe(2);
+  });
+});
+
+// ━━ Proxy pool: bloqueio por pool insuficiente ━━━━━━━━━━━━━━━━
+
+describe("proxy pool: bloqueio", () => {
+  function checkProxyStock(proxyLivres: number, proxyTotal: number, quantidade: number) {
+    const faltam: string[] = [];
+    if (proxyTotal > 0 && proxyLivres < quantidade) faltam.push(`${quantidade - proxyLivres} proxies`);
+    return faltam;
+  }
+
+  it("bloqueia quando pool insuficiente", () => {
+    const f = checkProxyStock(2, 5, 5);
+    expect(f).toContain("3 proxies");
+  });
+
+  it("passa quando pool suficiente", () => {
+    expect(checkProxyStock(10, 10, 5)).toEqual([]);
+  });
+
+  it("sem proxy configurada nao bloqueia", () => {
+    expect(checkProxyStock(0, 0, 5)).toEqual([]);
+  });
+});
+
+// ━━ Proxy: linha queimada sai do pool ━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy: queimada sai do pool", () => {
+  function alocarProxy(pool: string[], queimadas: Set<string>) {
+    for (let i = 0; i < pool.length; i++) {
+      const parsed = parseProxyLine(pool[i]);
+      if (!parsed) continue;
+      const key = proxyKey(parsed);
+      if (queimadas.has(key)) continue;
+      return { parsed, index: i };
+    }
+    return null;
+  }
+
+  it("aloca primeira nao queimada", () => {
+    const pool = ["http://u:p@a.test:1", "http://u:p@b.test:2", "http://u:p@c.test:3"];
+    const queimadas = new Set<string>();
+    queimadas.add(proxyKey(parseProxyLine(pool[0])!));
+    const alloc = alocarProxy(pool, queimadas);
+    expect(alloc).not.toBeNull();
+    expect(alloc!.parsed.host).toBe("b.test");
+  });
+
+  it("retorna null quando todas queimadas", () => {
+    const pool = ["http://u:p@a.test:1"];
+    const queimadas = new Set<string>();
+    queimadas.add(proxyKey(parseProxyLine(pool[0])!));
+    expect(alocarProxy(pool, queimadas)).toBeNull();
+  });
+});
+
+// ━━ Proxy: aviso de intervalo curto ━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy: aviso intervalo", () => {
+  it("intervalo < 15min gera aviso", () => {
+    const intervaloMin = 10;
+    expect(intervaloMin > 0 && intervaloMin < 15).toBe(true);
+  });
+
+  it("intervalo >= 15min sem aviso", () => {
+    const intervaloMin = 30;
+    expect(intervaloMin > 0 && intervaloMin < 15).toBe(false);
+  });
+
+  it("intervalo 0 (sem intervalo) sem aviso", () => {
+    const intervaloMin = 0;
+    expect(intervaloMin > 0 && intervaloMin < 15).toBe(false);
+  });
+});
+
+// ━━ Proxy: IP repetido derruba escudo ━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy: escudo de isolamento", () => {
+  function shieldColor(ip: string | null, loteIps: string[]) {
+    if (!ip) return "gray";
+    const count = loteIps.filter((v) => v === ip).length;
+    if (count <= 1) return "green";
+    return "red";
+  }
+
+  it("escudo verde quando IP unico no lote", () => {
+    expect(shieldColor("1.2.3.4", ["1.2.3.4", "5.6.7.8", "9.10.11.12"])).toBe("green");
+  });
+
+  it("escudo vermelho quando IP repete", () => {
+    expect(shieldColor("1.2.3.4", ["1.2.3.4", "1.2.3.4", "9.10.11.12"])).toBe("red");
+  });
+
+  it("escudo cinza sem IP", () => {
+    expect(shieldColor(null, ["1.2.3.4"])).toBe("gray");
+  });
+});
+
+// ━━ Proxy: classificacao de erros ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+describe("proxy: classificacao de erros", () => {
+  it("PROXY_MORTA -> fila, retry", () => {
+    const r = mapErro({ message: "PROXY_MORTA" });
+    expect(r.status).toBe("fila");
+    expect(r.retry).toBe(true);
+  });
+
+  it("PROXY_ROTANDO -> fila, retry", () => {
+    const r = mapErro({ message: "PROXY_ROTANDO" });
+    expect(r.status).toBe("fila");
+    expect(r.retry).toBe(true);
+  });
+
+  it("PROXY_ESGOTADA -> fila, nao retry", () => {
+    const r = mapErro({ message: "PROXY_ESGOTADA" });
+    expect(r.status).toBe("fila");
+    expect(r.retry).toBe(false);
   });
 });

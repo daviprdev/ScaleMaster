@@ -248,11 +248,14 @@ export default function ContasVpsPage() {
             </span>
           </div>
           <div className="divide-y divide-line">
-            {lote.perfis.map((perfil) => (
+            {(() => {
+              const loteIps = new Set(lote.perfis.map((p) => p.proxyIp).filter(Boolean) as string[]);
+              return lote.perfis.map((perfil) => (
               <div key={perfil.id} className="flex items-center">
                 <div className="flex-1">
                   <AdsPerfilRow
                     perfil={perfil}
+                    loteIps={loteIps}
                     onContinue={async () => {
                       await fetch(`/api/ads/contas/${perfil.id}/continuar`, { method: "POST" });
                       fetchData();
@@ -290,7 +293,8 @@ export default function ContasVpsPage() {
                   </button>
                 )}
               </div>
-            ))}
+            ));
+            })()}
             {lote.perfis.length === 0 && (
               <div className="px-5 py-8 text-center text-sm text-ink-3">Nenhum perfil no lote</div>
             )}
@@ -314,6 +318,7 @@ export default function ContasVpsPage() {
       {loteOpen && agent && (
         <VpsLoteDialog
           agentId={agent.id}
+          proxyInfo={agent.proxyInfo}
           onClose={() => setLoteOpen(false)}
           onCreated={() => { setLoteOpen(false); fetchData(); }}
         />

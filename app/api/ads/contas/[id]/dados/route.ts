@@ -75,6 +75,10 @@ export async function PUT(
     updates.cookies_enc = encrypt(body.cookies as string);
   }
 
+  if (typeof body.proxyIp === "string") {
+    updates.proxy_ip = body.proxyIp;
+  }
+
   if (typeof body.criadoEm === "string") {
     updates.criado_em = body.criadoEm;
   }

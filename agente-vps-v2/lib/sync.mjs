@@ -1,6 +1,6 @@
 import { readdirSync } from "fs";
 
-export async function syncComSaas(saasUrl, token, mediaDirs, maxContextos, log) {
+export async function syncComSaas(saasUrl, token, mediaDirs, maxContextos, log, extraInfo = {}) {
   const media = [];
   for (const [pasta, dir] of [["story", mediaDirs.story], ["perfil", mediaDirs.perfil]]) {
     try {
@@ -17,6 +17,7 @@ export async function syncComSaas(saasUrl, token, mediaDirs, maxContextos, log) 
         engine: "browser-vps",
         capacidade: { maxContextos },
         media,
+        ...extraInfo,
       }),
     });
   } catch (err) {

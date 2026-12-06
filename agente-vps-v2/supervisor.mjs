@@ -10,7 +10,7 @@ import { resolve } from "path";
 import { freemem } from "os";
 import { Semaforo } from "./lib/semaforo.mjs";
 import { syncComSaas, fetchJobs } from "./lib/sync.mjs";
-import { carregarPool } from "./lib/proxy.mjs";
+import { carregarPool, alocarProxy, queimarProxy, parseProxyLine } from "./lib/proxy.mjs";
 import { novaConta } from "./fluxos/nova-conta.mjs";
 import { ts, sleep } from "./lib/util.mjs";
 
@@ -45,7 +45,10 @@ async function main() {
 
   const proxyPool = await carregarPool(config.proxyPool);
   config.proxyPool = proxyPool;
-  log("boot", `Proxies carregadas: ${proxyPool.length}`);
+  const proxyQueimadas = new Set();
+  config._proxyQueimadas = proxyQueimadas;
+  const proxyIntervaloMin = config.proxyIntervaloMin || 0;
+  log("boot", `Proxies carregadas: ${proxyPool.length} (modo estático, intervalo ${proxyIntervaloMin}min)`);
 
   const mediaDirs = {
     perfil: mediaPerfil ? resolve(mediaPerfil) : null,
@@ -59,8 +62,13 @@ async function main() {
 
   while (running) {
     try {
-      // Sync com o SaaS (heartbeat + lista de mídias)
-      await syncComSaas(saasUrl, token, mediaDirs, maxContextos, log);
+      // Sync com o SaaS (heartbeat + lista de mídias + proxy info)
+      const proxyLivres = proxyPool.length - proxyQueimadas.size;
+      await syncComSaas(saasUrl, token, mediaDirs, maxContextos, log, {
+        proxyTotal: proxyPool.length,
+        proxyLivres: Math.max(0, proxyLivres),
+        proxyIntervaloMin,
+      });
 
       // Buscar jobs na fila
       const jobs = await fetchJobs(saasUrl, token);
@@ -72,6 +80,15 @@ async function main() {
         if (freeGb < ramMinimaGb) {
           log("ram_guard", `${freeGb.toFixed(1)} GB livre < ${ramMinimaGb} GB — esperando`);
           break;
+        }
+
+        // Checar proxy disponível (modo estático: 1 proxy = 1 conta)
+        if (proxyPool.length > 0) {
+          const proxyDisp = alocarProxy(proxyPool, proxyQueimadas);
+          if (!proxyDisp) {
+            log("proxy_pool", `Todas ${proxyPool.length} proxies queimadas — esperando`);
+            break;
+          }
         }
 
         emAndamento.add(job.perfilId);
