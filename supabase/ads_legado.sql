@@ -1,0 +1,22 @@
+-- Tabelas ads_* — LEGADO (06/12)
+--
+-- O sistema ADS (agente-adspower e agente-vps-v2/Patchright) foi removido do
+-- repositório em 06/12: a aba Contas AdsPower, as rotas /api/ads/*, lib/ads e
+-- o agente-vps-v2 saíram. As tabelas abaixo continuam no Supabase como
+-- histórico e NÃO têm mais consumidor no app.
+--
+--   ads_modelos     — modelos de conta (pool de mídias/textos por modelo)
+--   ads_midias      — mídias do pool (perfil/story por modelo)
+--   ads_textos      — bios/legendas do pool por modelo
+--   ads_apps_meta   — apps Meta com link_add, perfil_destaque e nome_destaque
+--   ads_lotes       — lotes enviados (portal_link, link_saas, stickers…)
+--   ads_perfis      — perfis por lote (status, proxy, jobId)
+--   emulator_agents — linhas com kind='ads' (agentes AdsPower)
+--
+-- O sistema atual de contas é o redroid (agente-vps/, aba Contas VPS,
+-- SQL em supabase/vps_contas.sql). A escolha de app para conectar já existe
+-- lá pelo /api/apps (user_meta_apps) usado no Estruturar.
+--
+-- Para apagar de verdade (quando o dono pedir):
+--   drop table if exists ads_perfis, ads_lotes, ads_midias, ads_textos,
+--   ads_apps_meta, ads_modelos cascade;

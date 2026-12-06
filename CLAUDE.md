@@ -126,21 +126,19 @@ Não use, em nenhum ponto da resposta: "vale ressaltar", "é importante notar", 
 
 Só três coisas: captcha de token sem navegador disponível, código SMS sem provedor acessível, e erro que exija decisão de arquitetura. Todo o resto é para resolver sozinho.
 
-## Automação de contas — dois sistemas
+## Automação de contas — um sistema
 
 | Sistema | Diretório | Aba no dashboard | Mecanismo | Status |
 |---------|-----------|------------------|-----------|--------|
-| **agente-vps-v2** (navegador) | `agente-vps-v2/` | `/dashboard/contas-vps` — "Contextos" / "Bloqueadas" | Patchright (Chromium persistente) na VPS Linux + Xvfb | **Principal** |
-| **agente-adspower** (containers) | `agente-adspower/` | `/dashboard/contas-ads` — "Containers" / "Caídas" | AdsPower no Windows local | **Legado** — sem desenvolvimento novo |
+| **agente-vps** (redroid) | `agente-vps/` | `/dashboard/contas-vps` | Containers redroid na VPS, uma proxy por conta, adb | **Principal** |
 
-- O v2 é o sistema principal. Toda evolução vai para `agente-vps-v2/`.
-- O AdsPower continua funcional mas congelado; a aba fica marcada como "(Legado)".
-- `load.ts` serve ambos os consumidores — filtra por `jobKind` (`vps-conta` vs `ads-conta`).
-- Nunca misturar arquivos de um sistema no outro.
+- O caminho das contas é **redroid**. Playwright existe só para o OTP (`agente-vps/lib/otp.mjs`, portal de OTP em navegador headless) — é a única dependência de Playwright do projeto.
+- `agente-vps-v2/` (Patchright) e a aba Contas AdsPower foram removidos em 06/12; as tabelas `ads_*` ficam no banco como legado documentado.
+- `agente-adspower/` permanece no repositório como legado, sem rota no SaaS.
 
 ## Divisão de trabalho (fixa)
 
-O Claude não cria conta no Instagram. Quem cria é o agente-vps-v2 em Node, na VPS, por Patchright.
+O Claude não cria conta no Instagram. Quem cria é o agente-vps em Node, na VPS, por adb nos containers redroid. Playwright existe só para o OTP (lib/otp.mjs).
 O Claude faz: código, deploy, systemd, rede, diagnóstico por log e print.
 Ler log e descrever etapa é tarefa do Claude. Cadastrar é tarefa do agente.
 

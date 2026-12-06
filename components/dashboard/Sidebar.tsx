@@ -72,8 +72,7 @@ const navGroups: NavGroup[] = [
   {
     label: "AUTOMAÇÃO",
     items: [
-      { label: "Contas AdsPower", href: "/dashboard/contas-ads",    icon: Monitor },
-      { label: "Contas VPS",      href: "/dashboard/contas-vps",    icon: Bot },
+      { label: "Contas VPS", href: "/dashboard/contas-vps", icon: Bot },
     ],
   },
   {
