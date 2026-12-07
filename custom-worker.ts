@@ -61,7 +61,18 @@ export default {
   async fetch(request: Request, env: Env, ctx: unknown): Promise<Response> {
     const bloqueio = await bloqueioNaBorda(request, env);
     if (bloqueio) return bloqueio;
-    return handler.fetch(request, env, ctx);
+    const res = await handler.fetch(request, env, ctx);
+    // HTML não pode ficar 1 ano na borda (s-maxage=31536000 do OpenNext): depois
+    // de cada deploy o navegador carregava HTML velho com chunks que não existem
+    // mais → Application error client-side. O HTML passa a não cachear; os
+    // assets /_next/static continuam com o seu próprio header imutável.
+    const tipo = res.headers.get("content-type") ?? "";
+    if (tipo.includes("text/html")) {
+      const headers = new Headers(res.headers);
+      headers.set("Cache-Control", "no-cache, must-revalidate");
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    }
+    return res;
   },
 
   async scheduled(event: { cron: string }, env: Env): Promise<void> {
