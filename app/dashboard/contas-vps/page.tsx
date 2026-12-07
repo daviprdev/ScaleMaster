@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { mascaraData } from "@/lib/emulador/view";
 import { Plus, Server } from "lucide-react";
 import { Banner, Button, ConfirmDialog, Dialog, EmptyState, Input, PageHeader, Select, Skeleton } from "@/components/ui";
@@ -219,11 +220,16 @@ export default function ContasVpsPage() {
         title="Contas VPS"
         description="Contas do Instagram criadas em containers redroid na VPS, uma proxy por conta, sem emulador de tela."
         actions={
-          data?.available && data.agents.length > 0 ? (
-            <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={() => setConnectOpen(true)}>
-              Conectar outra VPS
-            </Button>
-          ) : undefined
+          <>
+            <Link href="/dashboard/producao" className="text-xs text-ink-3 underline hover:text-ink-2">
+              ver infraestrutura
+            </Link>
+            {data?.available && data.agents.length > 0 && (
+              <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={() => setConnectOpen(true)}>
+                Conectar outra VPS
+              </Button>
+            )}
+          </>
         }
       />
 

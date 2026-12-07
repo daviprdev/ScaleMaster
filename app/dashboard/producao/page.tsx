@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Layers, Server } from "lucide-react";
 import { Banner, Button, EmptyState, PageHeader, Skeleton, StatTile } from "@/components/ui";
 import { ModelosPanel } from "@/components/dashboard/producao/ModelosPanel";
+import { ListaProducaoPanel } from "@/components/dashboard/producao/ListaProducaoPanel";
 import { LoteProducaoDialog } from "@/components/dashboard/producao/LoteProducaoDialog";
 import { loadProducao, type ProducaoData } from "@/lib/producao/client";
 import { resumoProducao } from "@/lib/producao/painel";
@@ -50,12 +51,16 @@ export default function ProducaoPage() {
       <PageHeader
         eyebrow="Automação"
         title="Produção"
-        description="Modelos de conta com pools de mídia e texto, e apps Meta. O lote é enviado na aba Contas VPS."
+        description="Modelos de conta com pools de mídia e texto, e apps Meta. As contas e o andamento ficam na aba Contas VPS."
         actions={
-          <Button variant="secondary" size="sm" icon={<Server size={14} />} asChild
-            onClick={() => setLoteAberto(true)}>
-            <span>Enviar lote</span>
-          </Button>
+          <>
+            <Link href="/dashboard/contas-vps" className="text-xs text-ink-3 underline hover:text-ink-2">
+              ver infraestrutura
+            </Link>
+            <Button variant="secondary" size="sm" icon={<Server size={14} />} onClick={() => setLoteAberto(true)}>
+              Enviar lote
+            </Button>
+          </>
         }
       />
 
@@ -99,6 +104,18 @@ export default function ProducaoPage() {
           ) : null}
 
           <ModelosPanel modelos={data.modelos} apps={data.apps} available={data.available} onChanged={() => void load()} />
+
+          <ListaProducaoPanel
+            jobs={data.jobs}
+            modelos={data.modelos}
+            printsAberto={null}
+            onAction={(job, action) => {
+              // ação delegada às mesmas rotas da aba Contas VPS (fila única).
+              if (action === "remover") void fetch(`/api/vps/contas/${encodeURIComponent(job.id)}`, { method: "DELETE" }).then(() => void load());
+              else if (action === "continuar") void fetch(`/api/vps/contas/${encodeURIComponent(job.id)}/continuar`, { method: "POST" }).then(() => void load());
+              else if (action === "recriar" || action === "refazer") setLoteAberto(false);
+            }}
+          />
         </>
       )}
 

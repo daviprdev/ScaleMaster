@@ -4,7 +4,8 @@ import * as React from "react";
 import { Plus, RefreshCw, Trash2, Upload, Unlock } from "lucide-react";
 import { Banner, Button, Card, ConfirmDialog, Dialog, EmptyState, Input, Select, Textarea } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { BIO_MAX, DESTAQUE_MAX, STICKER_MAX, type AppMeta, type Modelo, type ModeloMidia, type PoolMidia, type PoolTexto } from "@/lib/producao/types";
+import { BIO_MAX, DESTAQUE_MAX, STICKER_MAX, NORMALIZACAO, type AppMeta, type Modelo, type ModeloMidia, type PoolMidia, type PoolTexto } from "@/lib/producao/types";
+import { normalizarFoto } from "@/lib/producao/normalizar";
 
 const POOL_FOTO: ReadonlyArray<{ key: PoolMidia; label: string }> = [
   { key: "perfil", label: "Fotos de perfil (1080×1080)" },
@@ -203,10 +204,11 @@ function PoolFoto({
     if (!files?.length) return;
     setSubindo(true);
     try {
+      const alvo = NORMALIZACAO[pool];
       const fd = new FormData();
       fd.append("modeloId", modeloId);
       fd.append("pool", pool);
-      for (const f of Array.from(files)) fd.append("files", f);
+      for (const f of Array.from(files)) fd.append("files", await normalizarFoto(f, alvo.largura, alvo.altura));
       const res = await fetch("/api/producao/midias", { method: "POST", body: fd });
       const body = (await res.json().catch(() => null)) as { error?: string; errors?: string[] } | null;
       if (!res.ok) throw new Error(body?.error ?? "Falhou o upload.");
