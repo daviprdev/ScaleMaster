@@ -11,7 +11,7 @@ import { esperar, rodar } from "../lib/processo.mjs";
 import { ProxyMorta, provarBloqueio, subirSidecar, validar, validarNoNetns } from "../lib/rede.mjs";
 import { INSTAGRAM, instaladorDe, instalarInstagram } from "./apk.mjs";
 import { AQUECIMENTO, ATIVIDADE, ligarProxy } from "./atividade.mjs";
-import { ALERTA_DESAFIO, ContaTravada, cadastrarInstagram, deveDescartar } from "./cadastro.mjs";
+import { ContaTravada, cadastrarInstagram, deveDescartar } from "./cadastro.mjs";
 import { conferirCaixa, criarCaixa, provedorDe } from "./caixa.mjs";
 import { criarAjuda } from "./dono.mjs";
 import { ESTRUTURACAO } from "./estruturacao.mjs";
@@ -31,7 +31,7 @@ import { abrirInstagram, editarPerfil, pararInstagram, postarStory, destacarStor
  * local) a identidade é gerada aqui.
  */
 
-export { ALERTA_CAPTCHA, ALERTA_DESAFIO, ALERTA_ROBO, ALERTA_TELEFONE, ALERTA_USUARIO, deveDescartar } from "./cadastro.mjs";
+export { ALERTA_CAPTCHA, ALERTA_ROBO, ALERTA_TELEFONE, ALERTA_USUARIO, deveDescartar } from "./cadastro.mjs";
 export { CODIGO_VENCIDO } from "./caixa.mjs";
 // decisão: SCALEMASTER_SESSOES_DIR só existe para os testes não escreverem em /opt.
 export const PASTA_SESSOES = process.env.SCALEMASTER_SESSOES_DIR || "/opt/scalemaster/sessoes";
@@ -68,9 +68,9 @@ export function arquivoSessao(jobId, pasta = PASTA_SESSOES) {
   return path.join(pasta, `${jobId}.tgz`);
 }
 
-/** O que entra no tar: só o que guarda a sessão; cache (centenas de MB) fica de fora. */
-export const SESSAO_PASTAS = ["shared_prefs", "databases", "files"];
-export const SESSAO_EXCLUIR = ["cache", "files/cache", "code_cache", "no_backup"];
+/** O que entra no tar: só o que guarda a sessão (13/12: sem files — sessão cai de centenas de KB para dezenas; cache sempre fora). */
+export const SESSAO_PASTAS = ["shared_prefs", "databases"];
+export const SESSAO_EXCLUIR = ["cache", "files", "code_cache", "no_backup"];
 
 /** O serial voltou (adb wait-for-device, 20 s)? O adb root derruba a conexão TCP: reconecta antes de esperar. */
 async function esperarSerial(d) {
@@ -325,18 +325,6 @@ export const NOVA_CONTA = [
         });
       } catch (e) {
         if (!(e instanceof ContaTravada)) throw e;
-        if (e.alerta === ALERTA_DESAFIO) {
-          // Captcha = desafio pendente: nada é apagado (container, volume com a sessão e proxy ficam). O job
-          // termina sem a falha das outras etapas e a vaga é liberada para a próxima conta da fila.
-          // decisão: o container desliga junto (fecharDepois no agente) para não segurar RAM; Responder religa e retoma o cadastro.
-          log(`desafio pendente: ${e.message} Container, proxy e sessão mantidos.`);
-          await pararInstagram(await dispositivo()).catch(() => {});
-          estado.desafio = true;
-          const desafio = new Error(ALERTA_DESAFIO);
-          desafio.semPrefixo = true;
-          desafio.desafio = true;
-          throw desafio;
-        }
         if (deveDescartar(e.alerta)) {
           // decisão (08/11): captcha ou @ recusado 5 vezes = conta descartada: container, sidecar e volume
           // apagados aqui mesmo (libera RAM, disco e a proxy); o servidor marca vps_devices como descartada.
@@ -388,15 +376,13 @@ export const NOVA_CONTA = [
         await fotoUnicaNaGaleria(d, foto, { pasta: "/sdcard/DCIM/ScaleMaster", log });
         feitos.push(await trocarFoto(c));
       } else log("sem foto em /opt/scalemaster/midias/perfil (Enviar lote → Fotos de perfil): pulando a foto");
-      // Sem bio na criação (12/11): a bio é do Estruturar.
-      feitos.push(await editarPerfil(c, { nome: input?.conta?.nome ?? "", bio: "" }));
+      feitos.push(await editarPerfil(c, { nome: input?.conta?.nome ?? "" }));
       return feitos.join(" · ");
     },
   },
   {
     chave: "pos",
     rotulo: "Bio, story e destaque do lote",
-    segue: true,
     async rodar({ mumu, input, estado, dispositivo, log }) {
       const pos = input?.posCriacao;
       if (!pos || (!pos.bio && !pos.linkStory)) return "lote sem bio nem story: nada a fazer";
@@ -405,7 +391,11 @@ export const NOVA_CONTA = [
       const c = { d, log, ajuda: criarAjuda({ d, perguntar: async () => null, log }) };
       await abrirInstagram(c);
       const feitos = [];
-      if (pos.bio) feitos.push(await editarPerfil(c, { nome: "", bio: pos.bio }));
+      if (pos.bio) {
+        const nome = input?.conta?.nome ?? "";
+        // Perfil e bio juntos numa chamada só quando há os dois (decisão do dono).
+        feitos.push(await editarPerfil(c, nome ? { nome, bio: pos.bio } : { nome: "", bio: pos.bio }));
+      }
       if (pos.linkStory) {
         const raiz = await pastaDeMidias();
         const stories = raiz ? listarMidias(raiz).filter((m) => m.tipo === "imagem" && m.path.startsWith("stories/")) : [];
@@ -422,7 +412,6 @@ export const NOVA_CONTA = [
       return feitos.join(" · ") || "nada a fazer";
     },
   },
-  ...AQUECIMENTO,
   {
     chave: "sessao",
     rotulo: "Exportar a sessão",
@@ -447,7 +436,14 @@ export const NOVA_CONTA = [
   },
 ];
 
+/**
+ * Aquecimento virou job próprio (13/12): sai da criação (a conta vai para criada sem esperar) e roda D+1 —
+ * o servidor enfileira kind "aquecer" na data; aqui o fluxo reusa as etapas de abrir/proxy/seguir/reels,
+ * que já lidam com o container desligado pelo Continuar.
+ */
+export const AQUECER = AQUECIMENTO;
+
 /** Fluxos da fila por kind: lista de etapas, ou função do input que monta a lista. */
-export const FLUXOS = { "nova-conta": NOVA_CONTA, atividade: ATIVIDADE, estruturacao: ESTRUTURACAO };
+export const FLUXOS = { "nova-conta": NOVA_CONTA, atividade: ATIVIDADE, estruturacao: ESTRUTURACAO, aquecer: AQUECER };
 
 export { ProxyMorta };

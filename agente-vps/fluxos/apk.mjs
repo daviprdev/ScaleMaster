@@ -121,10 +121,9 @@ export async function instalarInstagram(d, versao, log, { arch = process.arch, p
   const abi = abiEsperada(a);
   const atual = await versaoInstalada(d);
   const abiAtual = atual ? await d.abiPrimaria(INSTAGRAM) : null;
-  // decisão: a base (golden.sh) traz o Instagram sem instalador; com outro instalador pedido, reinstala por cima (-r mantém os dados).
+  // decisão (13/12, item A): a base (golden.sh) já traz o APK pinado; a etapa confere versão + primaryCpuAbi e só instala quando divergirem.
+  if (atual && atual.startsWith(String(versao)) && abiAtual === abi) return `já estava instalado na base (${atual}, ${abi})`;
   const instaladorAtual = atual && instalador ? await instaladorDe(d) : null;
-  const instaladorOk = !instalador || instaladorAtual === instalador;
-  if (atual && atual.startsWith(String(versao)) && abiAtual === abi && instaladorOk) return `já estava instalado (${atual}, ${abi})`;
   if (atual) log(`Instagram ${atual} (${abiAtual || "?"}, instalador ${instaladorAtual || "nulo"}) instalado: trocando pelo ${versao} ${abi}${instalador ? ` com -i ${instalador}` : ""}`);
   if (a === "x86_64") {
     const arquivos = arquivosX86(versao, pasta);

@@ -9,13 +9,15 @@ import {
   busyInstances,
   ehAlertaVps,
   ehProxyMorta,
+  estadoIsolamento,
   instanceAlerts,
   linkedJobs,
   parseCapacidade,
   progresso,
   stepsAfterProxyChange,
+  type Isolamento,
 } from "../lib/vps/jobs";
-import { geoDoPais, gerarImei, gerarMac, novoDevice, proximosIndices } from "../lib/vps/device";
+import { PERFIS_REAIS, geoDoPais, gerarImei, gerarMac, novoDevice, proximosIndices } from "../lib/vps/device";
 import type { VpsJob } from "../lib/vps/types";
 import { ALERTA_CAPTCHA as CAPTCHA_AGENTE, ALERTA_ROBO as ROBO_AGENTE, ALERTA_TELEFONE as TELEFONE_AGENTE, NOVA_CONTA, nomeDaInstancia } from "../agente-vps/fluxos/nova-conta.mjs";
 import { TAREFAS } from "../agente-vps/tarefas/index.mjs";
@@ -46,7 +48,7 @@ const job = (extra: Partial<VpsJob>): VpsJob => ({
 describe("Contas VPS: etapas", () => {
   it("as chaves do servidor batem com as do agente, na mesma ordem", () => {
     expect(NOVA_CONTA.map((e: { chave: string }) => e.chave)).toEqual([...VPS_FLUXO_KEYS]);
-    expect(VPS_FLUXO_KEYS).toEqual(["copiar", "ids", "fingerprint", "geo", "nome", "abrir", "instagram", "rede", "limpar", "email", "cadastro", "perfil", "pos", "seguir", "reels", "sessao", "fechar"]);
+    expect(VPS_FLUXO_KEYS).toEqual(["copiar", "ids", "fingerprint", "geo", "nome", "abrir", "instagram", "rede", "limpar", "email", "cadastro", "perfil", "pos", "sessao", "fechar"]);
     expect(new Set(VPS_FLUXO_KEYS).size).toBe(VPS_FLUXO.length);
   });
 
@@ -126,7 +128,7 @@ describe("Contas VPS: ligação conta ↔ container", () => {
 
 describe("Contas VPS: capacidade e identidade", () => {
   it("capacidade com limites e padrões", () => {
-    expect(parseCapacidade(null)).toEqual({ maxLigadas: 2, maxCadastro: 2, vcpu: 0, ramTotalMb: 0, ramUsadaMb: 0, ligadas: 0, versoesIg: [], topRss: [], hostTeste: false, ramDisponivelMb: null });
+    expect(parseCapacidade(null)).toEqual({ maxLigadas: 2, maxCadastro: 2, vcpu: 0, ramTotalMb: 0, ramUsadaMb: 0, ligadas: 0, versoesIg: [], topRss: [], hostTeste: false, ramDisponivelMb: null, intervaloMinMs: null });
     const c = parseCapacidade({ maxLigadas: 23.4, maxCadastro: 400, versoesIg: ["309.0.0.40.113", "ruim ç", 5], ligadas: -2 });
     expect(c.maxLigadas).toBe(23);
     // maxCadastro nunca passa de maxLigadas.
@@ -180,6 +182,62 @@ describe("Contas VPS: capacidade e identidade", () => {
     expect(geoDoPais("xx")).toEqual({ timezone: "UTC", locale: "en-US" });
     expect(gerarImei()).toMatch(/^35\d{13}$/);
     expect(Number.parseInt(gerarMac().slice(0, 2), 16) & 0x03).toBe(0);
+  });
+
+  it("12 perfis válidos: dpi e resolução vêm do perfil, build varia dentro do modelo", () => {
+    expect(PERFIS_REAIS.length).toBe(12);
+    expect(new Set(PERFIS_REAIS.map((p) => p.key)).size).toBe(12);
+    const chaves = PERFIS_REAIS.map((p) => p.key);
+    for (const p of PERFIS_REAIS) {
+      expect(chaves).toContain(p.key);
+      expect(p.dpi).toBeGreaterThan(0);
+      expect(p.resolucao).toMatch(/^\d+x\d+$/);
+      expect(p.buildIds.length).toBeGreaterThanOrEqual(2);
+    }
+    // 30 sorteios do mesmo modelo: mais de um buildId sai (variação dentro do modelo).
+    const builds = new Set(Array.from({ length: 30 }, () => novoDevice("pixel7", "BR", 1).buildId));
+    expect(builds.size).toBeGreaterThan(1);
+    // Cada device fica com dpi/resolução coerentes com o perfil escolhido.
+    const d = novoDevice("moto-e14", "BR", 1);
+    expect(d.dpi).toBe(270);
+    expect(d.resolucao).toBe("720x1600");
+  });
+
+  it("recusa de par modelo + build em uso: troca para um par livre", () => {
+    const pixel = PERFIS_REAIS.find((p) => p.key === "pixel7")!;
+    const emUso = new Set(pixel.buildIds.map((b) => `Pixel 7|${b}`));
+    // Todos os builds do modelo pedido ocupados: sai outro modelo com build livre.
+    const d = novoDevice("pixel7", "BR", 1, 0, emUso);
+    expect(d.model).not.toBe("Pixel 7");
+    expect(emUso.has(`${d.model}|${d.buildId}`)).toBe(false);
+    // Só um build ocupado: mantém o modelo e troca o build.
+    const umUso = new Set([`Pixel 7|${pixel.buildIds[0]}`]);
+    for (let i = 0; i < 20; i++) {
+      const x = novoDevice("pixel7", "BR", 1, 0, umUso);
+      expect(x.model).toBe("Pixel 7");
+      expect(x.buildId).not.toBe(pixel.buildIds[0]);
+    }
+    // Pares em uso nunca se repetem no lote inteiro.
+    const usados = new Set(emUso);
+    const devices = Array.from({ length: 10 }, (_, i) => {
+      const x = novoDevice("aleatorio", "BR", i + 1, 0, usados);
+      usados.add(`${x.model}|${x.buildId}`);
+      return x;
+    });
+    expect(new Set(devices.map((x) => `${x.model}|${x.buildId}`)).size).toBe(10);
+  });
+
+  it("estadoIsolamento: par modelo + build repetido no lote fica vermelho", () => {
+    const base = { ip: "10.77.1.2", mac: "aa:aa", modelo: "Pixel 7", serial: "s1", androidId: "id1" };
+    const conta: Isolamento = { ...base, ipSaida: "1.1.1.1", modeloBuild: "Pixel 7|TQ3A.230901.001" };
+    const outra: Isolamento = { ...base, ip: "10.77.1.3", mac: "bb:bb", serial: "s2", androidId: "id2", ipSaida: "2.2.2.2", modeloBuild: "Pixel 7|TQ3A.230901.001" };
+    expect(estadoIsolamento(conta, [conta, outra])).toBe("repetido");
+    const diversa: Isolamento = { ...outra, modeloBuild: "Pixel 8|UQ1A.240205.002" };
+    expect(estadoIsolamento(conta, [conta, diversa])).toBe("unico");
+    // Sem o campo (device antigo sem fingerprint legível): neutro, não verde.
+    const sem: Isolamento = { ...base, ipSaida: "1.1.1.1", modeloBuild: null };
+    const outroSem: Isolamento = { ...diversa, modeloBuild: null };
+    expect(estadoIsolamento(sem, [sem, outroSem])).toBe("neutro");
   });
 
   it("rede: IP fixo por índice e leitura da proxy", () => {

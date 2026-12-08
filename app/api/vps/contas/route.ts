@@ -201,7 +201,18 @@ export async function POST(req: NextRequest) {
     ...((devicesAntigos ?? []) as Array<{ container: string; mac: string | null }>).map((d) => ({ mac: d.mac, container: d.container })),
     ...redesExistentes.map((r) => ({ ip: r.ip, container: r.container })),
   ];
-  const devices = proxiesDoLote.slice(0, quantidade).map((proxy, i) => novoDevice(lote.perfil, proxy.pais ?? lote.pais, indices[i], redeDoLote));
+  // Pares modelo + build em uso por container ligado (job na fila ou rodando):
+  // a identidade nova escolhe um par livre em vez de repetir o de outro container.
+  const paresEmUso = new Set<string>();
+  const idsAtivos = ativosLista.map((j) => j.id);
+  if (idsAtivos.length > 0) {
+    const { data: devLigados } = await admin.from("vps_devices").select("model, fingerprint").in("job_id", idsAtivos);
+    for (const d of (devLigados ?? []) as Array<{ model: string; fingerprint: string }>) {
+      const build = /:\d+\/([^/]+)\//.exec(d.fingerprint)?.[1];
+      if (build) paresEmUso.add(`${d.model}|${build}`);
+    }
+  }
+  const devices = proxiesDoLote.slice(0, quantidade).map((proxy, i) => novoDevice(lote.perfil, proxy.pais ?? lote.pais, indices[i], redeDoLote, paresEmUso));
   for (const device of devices) {
     const batida = colisaoDeIdentidade(device, identidades);
     if (batida) return NextResponse.json({ error: `Isolamento: ${batida}. Nada foi enviado; tente de novo.` }, { status: 409 });

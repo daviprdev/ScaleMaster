@@ -8,7 +8,7 @@ export type { RamHost } from "./types";
  * fica em agente-vps/fluxos/nova-conta.mjs (mesmas chaves de etapa).
  */
 
-/** Etapas na ordem (iguais às de agente-vps/fluxos/nova-conta.mjs). */
+/** Etapas na ordem (iguais às de agente-vps/fluxos/nova-conta.mjs). Aquecimento virou job próprio (13/12): não tem etapa aqui. */
 export const VPS_FLUXO: ReadonlyArray<{ key: string; label: string }> = [
   { key: "copiar", label: "Criar o container a partir da imagem base" },
   { key: "ids", label: "Android ID, serial e MAC" },
@@ -23,8 +23,6 @@ export const VPS_FLUXO: ReadonlyArray<{ key: string; label: string }> = [
   { key: "cadastro", label: "Criar a conta no Instagram" },
   { key: "perfil", label: "Foto e nome de exibição" },
   { key: "pos", label: "Bio, story e destaque do lote" },
-  { key: "seguir", label: "Aquecer: seguir perfis verificados" },
-  { key: "reels", label: "Aquecer: rolar os Reels" },
   { key: "sessao", label: "Exportar a sessão" },
   { key: "fechar", label: "Desligar o container" },
 ];
@@ -149,6 +147,7 @@ export function parseCapacidade(raw: unknown): VpsCapacidade {
     topRss: parseTopRss(r.topRss),
     hostTeste: r.hostTeste === true,
     ramDisponivelMb: typeof r.ramDisponivelMb === "number" && Number.isFinite(r.ramDisponivelMb) ? Math.max(0, Math.round(r.ramDisponivelMb)) : null,
+    intervaloMinMs: typeof r.intervaloMinMs === "number" && Number.isFinite(r.intervaloMinMs) && r.intervaloMinMs > 0 ? Math.round(r.intervaloMinMs) : null,
   };
 }
 
@@ -223,6 +222,8 @@ export interface Isolamento {
   rotacao?: boolean;
   mac: string | null;
   modelo: string | null;
+  /** Par modelo + build (do fingerprint); repetido no lote = escudo vermelho. */
+  modeloBuild?: string | null;
   serial: string | null;
   androidId: string | null;
 }
@@ -230,25 +231,24 @@ export interface Isolamento {
 /**
  * Bloco Isolamento do card: os valores da conta e se estão únicos no lote.
  * `doLote` = todas as contas do mesmo lote (a própria incluída). IP, MAC,
- * serial e Android ID têm que existir e não repetir em nenhuma outra.
+ * serial, Android ID e o par modelo + build têm que existir e não repetir.
  */
-// decisão: o modelo aparece no bloco mas não entra na conta de "único": são 3 perfis reais de aparelho, então
-// lote com mais de 3 contas sempre repete modelo (como no mundo real) e o ícone nunca ficaria verde.
 export function isolamentoUnico(conta: Isolamento, doLote: readonly Isolamento[]): boolean {
   return estadoIsolamento(conta, doLote) === "unico";
 }
 
 /**
  * Escudo do bloco Isolamento: "repetido" (vermelho) quando algum valor
- * conhecido aparece em outra conta do lote; "neutro" quando falta algum (MAC
- * desconhecido de container antigo, por exemplo) — sem dado não dá para dizer
- * que é único; "unico" (verde) quando os quatro existem e não repetem.
+ * conhecido aparece em outra conta do lote — inclusive o par modelo + build;
+ * "neutro" quando falta algum (MAC desconhecido de container antigo, por
+ * exemplo) — sem dado não dá para dizer que é único; "unico" (verde) quando
+ * todos existem e não repetem.
  */
 export function estadoIsolamento(conta: Isolamento, doLote: readonly Isolamento[]): "unico" | "repetido" | "neutro" {
   // decisão (16/11): o IP de saída do teste entra na conta — o escudo só fica verde quando ele também difere dos
   // outros do lote. Sessão que rotacionou no teste não é fixa: repetido (vermelho).
   if (conta.rotacao) return "repetido";
-  const campos = ["ip", "mac", "serial", "androidId", "ipSaida"] as const;
+  const campos = ["ip", "mac", "serial", "androidId", "ipSaida", "modeloBuild"] as const;
   let faltou = false;
   for (const campo of campos) {
     const valor = conta[campo]?.toLowerCase();
@@ -263,6 +263,6 @@ export function estadoIsolamento(conta: Isolamento, doLote: readonly Isolamento[
 
 /** "Continuar" depois de uma proxy morta: a etapa geo roda de novo (as anteriores ficam). */
 export function stepsAfterProxyChange(steps: readonly JobStep[]): JobStep[] {
-  const refazer = new Set(["geo", "rede", "limpar", "email", "cadastro", "perfil", "seguir", "reels", "sessao"]);
+  const refazer = new Set(["geo", "rede", "limpar", "email", "cadastro", "perfil", "pos", "sessao"]);
   return steps.filter((s) => s.status === "done" && !refazer.has(s.key));
 }

@@ -86,6 +86,23 @@ export async function conferirAbiNoAparelho(d, arch = process.arch) {
 export const ARCH = archDe(process.arch);
 export const IMAGEM = imagemPorArch(ARCH);
 export const BASE_VOLUME = "scalemaster-base";
+
+/**
+ * Pool de containers pré-ligados (13/12, item B): clones da base bootados sem
+ * job, consumidos pela etapa copiar (pula a cópia de 4 GB do volume) e
+ * repostos em segundo plano. Container no pool há mais de POOL_TTL_MS volta
+ * para a base (excluir + repor). A RAM deles já conta na guarda de abertura
+ * (MemAvailable é lida antes de qualquer abrir), então nada de conta à parte.
+ */
+export const POOL_TAMANHO_PADRAO = 2;
+export const POOL_TTL_MS = 30 * 60_000;
+
+/** Índices dos containers do pool vencidos (poolDesde mais velho que o TTL). */
+export function vencidosNoPool(specs, agora = Date.now(), ttlMs = POOL_TTL_MS) {
+  return specs
+    .filter((s) => s?.pool === true && Number.isFinite(Date.parse(s.poolDesde ?? "")) && agora - Date.parse(s.poolDesde) > ttlMs)
+    .map((s) => s.index);
+}
 // decisão: SCALEMASTER_VPS_DIR só existe para os testes apontarem a pasta dos retratos para um diretório temporário.
 export const PASTA_VPS = process.env.SCALEMASTER_VPS_DIR || "/opt/scalemaster/vps";
 export const PASTA_INSTANCIAS = path.join(PASTA_VPS, "instancias");
@@ -464,6 +481,7 @@ export class Android {
       return { index: alvo, criada: (await inspecionar(nomeDe(alvo)))?.criada ?? existente.criada ?? null };
     }
     if (existente || (await estadoDocker(nomeDe(alvo)))) throw new Error(`O índice ${alvo} já está ocupado na VPS (container ${nomeDe(alvo)}).`);
+    // Pool pré-ligado (13/12): container bootado com a base espera job; consumir pula a cópia de 4 GB.
     const origem = templateIndex === 0 || templateIndex === undefined ? BASE_VOLUME : lerSpec(templateIndex)?.volume;
     if (!origem) throw new Error(`O container #${templateIndex} não existe para copiar.`);
     const { gerar } = await import("./fingerprint.mjs");

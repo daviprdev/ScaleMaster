@@ -20,7 +20,7 @@ import { rodar, trecho } from "./processo.mjs";
  * agente discordarem (versão antiga do SaaS).
  */
 
-export const MB_POR_CONTAINER = 1536;
+export const MB_POR_CONTAINER = 2048;
 export const MAX_LIGADAS = 8;
 export const MAX_CADASTRO = 3;
 
@@ -99,9 +99,17 @@ export class Semaforo {
   }
 }
 
-/** Intervalo entre o início de duas contas do lote: sorteado de 180 a 300 s a cada conta. */
-export const INTERVALO_CONTAS_MIN_MS = 180_000;
-export const INTERVALO_CONTAS_MAX_MS = 300_000;
+/**
+ * Intervalo entre o início de duas contas do lote: sorteado de 120 a 180 s (13/12, antes 180–300).
+ * SCALEMASTER_INTERVALO_MIN_MS / SCALEMASTER_INTERVALO_MAX_MS no .env da unit mudam sem deploy —
+ * se a taxa de captcha subir, volta para 180000/300000 por config.
+ */
+const intervaloDoEnv = (nome, padrao) => {
+  const n = Number(process.env[nome]);
+  return Number.isFinite(n) && n >= 30_000 ? n : padrao;
+};
+export const INTERVALO_CONTAS_MIN_MS = intervaloDoEnv("SCALEMASTER_INTERVALO_MIN_MS", 120_000);
+export const INTERVALO_CONTAS_MAX_MS = intervaloDoEnv("SCALEMASTER_INTERVALO_MAX_MS", 180_000);
 
 /**
  * Fila de início das contas: a primeira sai na hora; cada uma seguinte espera o

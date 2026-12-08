@@ -259,14 +259,13 @@ async function rodarJob(driver, job, reportar, aguardarResposta, semaforos = nul
       // Contas VPS: @ aceito depois de recusa e conta descartada (container já apagado pelo próprio fluxo).
       ...(estado.usuario ? { usuario: estado.usuario } : {}),
       ...(estado.descartada ? { descartada: true } : {}),
-      ...(estado.desafio ? { desafio: true } : {}),
       ...(estado.portal ? { portal: estado.portal } : {}),
     });
 
   if (!fluxo) return enviar("error", `Este agente não conhece o fluxo "${job.kind}". Atualize a pasta agente-vps.`);
   if (!driver) return enviar("error", "Docker/redroid não encontrado nesta VPS.");
 
-  const logJob = (m) => log(`[${job.kind === "nova-conta" ? "conta" : "estruturar"} ${nomeDoJob(job)}] ${m}`);
+  const logJob = (m) => log(`[${job.kind === "nova-conta" ? "conta" : job.kind === "aquecer" ? "aquecer" : "estruturar"} ${nomeDoJob(job)}] ${m}`);
 
   // Fotos do app (agente noutra máquina): baixa o que falta antes do job. Sem rede, segue com o que já tem.
   if (job.kind === "nova-conta" || job.kind === "estruturacao") {
@@ -363,23 +362,20 @@ async function rodarJob(driver, job, reportar, aguardarResposta, semaforos = nul
         enviar("running");
         continue;
       }
-      const step = { key: etapa.chave, status: "running", message: null };
+      const step = { key: etapa.chave, status: "running", message: null, ms: null };
       steps.push(step);
       enviar("running");
       logJob(`${etapa.rotulo}…`);
+      const comecoEtapa = Date.now();
       try {
         const mensagem = await etapa.rodar({ mumu: driver, job, input: job.input ?? {}, estado, log: logJob, dispositivo, perguntar });
-        step.status = "done";
-        step.message = mensagem ? String(mensagem).slice(0, 300) : null;
-        watchdog.bater();
-        logJob(`${etapa.rotulo}: ok${step.message ? ` (${step.message})` : ""}`);
         if (etapa.chave !== "fechar") await fotografar(etapa.chave);
         enviar("running");
       } catch (e) {
         step.status = "error";
         step.message = String(e.message).slice(0, 300);
-        // Desafio pendente (captcha no cadastro): não é falha — a vaga sai no finally e a fila segue.
-        logJob(e.desafio ? `${etapa.rotulo}: desafio pendente, vaga liberada` : `${etapa.rotulo} falhou: ${e.message}`);
+        step.ms = Date.now() - comecoEtapa;
+        logJob(`${etapa.rotulo} falhou: ${e.message}`);
         await fotografar(etapa.chave);
         // decisão (15/11): qualquer etapa que falha encerra o job — nada de seguir para as próximas (`segue` não vale
         // mais). O aparelho desliga fora da vaga, para a próxima conta da fila começar na hora. Descartada já foi apagada.
@@ -513,7 +509,7 @@ async function rodarAgente() {
       instances: instancias.map(({ index, name, state, criada }) => ({ index, name, state, criada, alert: alertaDe(criada) })),
       tasks: tarefas,
       // HOST_TESTE=1 no .env do agente: o SaaS troca o bloqueio de RAM do lote por um aviso.
-      capacity: { ...agora, ligadas, versoesIg: versoesDisponiveis(), topRss, hostTeste: process.env.HOST_TESTE === "1" },
+      capacity: { ...agora, ligadas, versoesIg: versoesDisponiveis(), topRss, hostTeste: process.env.HOST_TESTE === "1", intervaloMinMs: semaforos.intervalo.minMs },
       results: enviando,
       running: [...emAndamento],
       jobUpdates: enviandoAndamentos,

@@ -204,10 +204,33 @@ export const DPI = 420;
  * serial, Android ID, MAC, IMEI e o incremental do fingerprint são sorteados, e
  * fuso/idioma vêm do país da proxy da própria conta.
  */
-export function novoDevice(perfil: DevicePerfil, pais: string, index: number, rede = 0): VpsDeviceSpec {
-  const real = perfil === "aleatorio" ? PERFIS_REAIS[randomInt(PERFIS_REAIS.length)] : PERFIS_REAIS.find((p) => p.key === perfil) ?? PERFIS_REAIS[0];
+/**
+ * Primeiro par modelo + build ainda não em uso (a partir do perfil escolhido,
+ * seguindo a lista). null = todos os pares possíveis já estão em uso.
+ */
+function parLivre(inicio: number, paresEmUso: ReadonlySet<string>): { real: PerfilReal; buildId: string } | null {
+  for (let i = 0; i < PERFIS_REAIS.length; i++) {
+    const p = PERFIS_REAIS[(inicio + i) % PERFIS_REAIS.length];
+    const livre = p.buildIds.find((b) => !paresEmUso.has(`${p.model}|${b}`));
+    if (livre) return { real: p, buildId: livre };
+  }
+  return null;
+}
+
+export function novoDevice(perfil: DevicePerfil, pais: string, index: number, rede = 0, paresEmUso: ReadonlySet<string> = new Set()): VpsDeviceSpec {
+  const sorteado = perfil === "aleatorio" ? PERFIS_REAIS[randomInt(PERFIS_REAIS.length)] : PERFIS_REAIS.find((p) => p.key === perfil) ?? PERFIS_REAIS[0];
   const { timezone, locale } = geoDoPais(pais);
-  const buildId = real.buildIds[randomInt(real.buildIds.length)];
+  let real = sorteado;
+  let buildId = real.buildIds[randomInt(real.buildIds.length)];
+  // Par modelo + build já em uso por container ligado: troca para um par livre
+  // (mesmo modelo se sobrou build, senão o próximo perfil). Sem par livre, segue.
+  if (paresEmUso.size > 0 && paresEmUso.has(`${real.model}|${buildId}`)) {
+    const livre = parLivre(PERFIS_REAIS.indexOf(real), paresEmUso);
+    if (livre) {
+      real = livre.real;
+      buildId = livre.buildId;
+    }
+  }
   const fingerprint = `${real.brand}/${real.product}/${real.device}:${real.versao}/${buildId}/${incremental()}:user/release-keys`;
   const patch = new Date(Date.now() - randomInt(30, 120) * 86400000).toISOString().slice(0, 10);
   return {

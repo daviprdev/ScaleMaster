@@ -30,13 +30,8 @@ const TROCAS_EMAIL_MAX = 1;
 /** Avisos em vermelho na linha da instância (iguais aos ALERTA_* de lib/emulador/jobs.ts). */
 export const ALERTA_TELEFONE = "Conta ERRO CRIAÇÃO, verificar com numero telefone";
 export const ALERTA_CAPTCHA = "Conta ERRO CRIAÇÃO, verificar captcha";
-/** Captcha/verificação de humano: a conta é descartada (container e volume apagados) e a aba mostra isto em vermelho (pedido do dono, 08/11). */
+/** Captcha/verificação de humano: a conta é descartada (container e volume apagados) e a aba mostra isto em vermelho. */
 export const ALERTA_ROBO = "Confirme que você não é um robô";
-/**
- * Captcha/verificação de humano no cadastro (22/11): desafio pendente — container, proxy e sessão ficam,
- * a vaga é liberada e o card mostra "desafio pendente" com Responder. Igual a lib/emulador/jobs.ts.
- */
-export const ALERTA_DESAFIO = "Desafio pendente";
 /** O Instagram recusou 5 @ seguidos: conta descartada. */
 export const ALERTA_USUARIO = "Usuário recusado pelo Instagram 5 vezes";
 /** Avisos que descartam a conta (apagar container e volume, sem Continuar). Iguais a lib/emulador/jobs.ts. */
@@ -130,6 +125,32 @@ export function ehTelaCodigo(nos) {
 
 function botao(nos, textos) {
   return acharTexto(nos, textos, { exato: true });
+}
+
+/**
+ * Coordenadas fixas (13/12): a tela do container é fixa em 1080x1920 @ 420 dpi
+ * (golden.sh + scripts/vps/calibrar.mjs), então as telas de campo único do
+ * cadastro tocam no campo por coordenada, digitam e conferem com UM dump no fim
+ * do bloco. Tela que não bater (campo sem o texto digitado) cai no caminho por
+ * dump, como hoje. y = centro do campo em cada tela.
+ */
+export const CAMPO_XY = { senha: 560, nome: 620, usuario: 620 };
+
+/**
+ * Toca em (540, y), digita `texto` e devolve true quando o UM dump de conferência
+ * mostra o campo com o texto. `acharCampo(tela)` devolve o nó do campo da tela.
+ */
+export async function preencherCoordenada(d, y, texto, acharCampo) {
+  await d.tocar(540, y);
+  await esperar(900);
+  await d.digitar(texto);
+  await esperar(1200);
+  const tela = await d.tela().catch(() => null);
+  if (!tela || tela.length === 0) return false;
+  const campo = acharCampo(tela);
+  const lido = String(campo?.texto ?? "").replace(/\s+/g, "");
+  const pedido = String(texto).replace(/\s+/g, "");
+  return lido.length > 0 && (lido.includes(pedido.slice(0, 20)) || pedido.includes(lido.slice(0, 20)));
 }
 
 async function seguinte(d, nos) {
@@ -261,9 +282,9 @@ async function rodarCadastro({ d, conta, perguntar, log, mail, enderecoAtual, es
       nome: "verificacao-pessoa",
       teste: (nos) => temTexto(nos, CAPTCHA_IMAGEM),
       agir: async (nos) => {
-        // 22/11: captcha = desafio pendente (nova-conta.mjs mantém container, proxy e sessão e libera a vaga).
-        salvarTela(nos, "captcha: desafio pendente");
-        throw new ContaTravada(ALERTA_DESAFIO, `O Instagram pediu um captcha (${resumoTela(nos)}).`);
+        // Captcha: terminal — a conta é descartada (ALERTA_ROBO).
+        salvarTela(nos, "captcha: conta descartada");
+        throw new ContaTravada(ALERTA_ROBO, `O Instagram pediu um captcha (${resumoTela(nos)}).`);
       },
     },
     {
@@ -271,8 +292,8 @@ async function rodarCadastro({ d, conta, perguntar, log, mail, enderecoAtual, es
       teste: (nos) =>
         temTexto(nos, ["Confirma que és tu", "Confirm it's you", "Confirme que é você", "reCAPTCHA", "não és um robô", "not a robot", "Ajuda-nos a confirmar", "Help us confirm", "suspendemos", "suspended"]),
       agir: (nos) => {
-        salvarTela(nos, "verificação de humano/checkpoint: desafio pendente");
-        throw new ContaTravada(ALERTA_DESAFIO, `O Instagram pediu uma verificação (${resumoTela(nos)}).`);
+        salvarTela(nos, "verificação de humano/checkpoint: conta descartada");
+        throw new ContaTravada(ALERTA_ROBO, `O Instagram pediu uma verificação (${resumoTela(nos)}).`);
       },
     },
     {
@@ -469,6 +490,12 @@ async function rodarCadastro({ d, conta, perguntar, log, mail, enderecoAtual, es
       agir: async (nos) => {
         const campo = campoPor(nos, ["Palavra-passe", "Password", "Senha"]);
         if (!campo) throw new Error("Não achei o campo da senha.");
+        // Coordenada fixa primeiro (13/12): UM dump de conferência; sem bater, caminho por dump.
+        if (await preencherCoordenada(d, CAMPO_XY.senha, conta.senha, (t) => campoPor(t, ["Palavra-passe", "Password", "Senha"]))) {
+          await seguinte(d, await d.tela());
+          return;
+        }
+        log("senha: coordenada não bateu, preenchendo pelo dump");
         await preencher(d, campo, conta.senha);
         await seguinte(d, await d.tela());
       },
@@ -506,8 +533,14 @@ async function rodarCadastro({ d, conta, perguntar, log, mail, enderecoAtual, es
       nome: "nome",
       teste: (nos) => temTexto(nos, ["Como te chamas", "Qual é o teu nome", "What's your name", "Qual é o seu nome", "Qual é seu nome", "Como você se chama"]),
       agir: async (nos) => {
-        const campo = campoPor(nos, ["Nome completo", "Full name", "Nome"]);
+        const rotulos = ["Nome completo", "Full name", "Nome"];
+        const campo = campoPor(nos, rotulos);
         if (!campo) throw new Error("Não achei o campo do nome.");
+        if (await preencherCoordenada(d, CAMPO_XY.nome, conta.nome, (t) => campoPor(t, rotulos))) {
+          await seguinte(d, await d.tela());
+          return;
+        }
+        log("nome: coordenada não bateu, preenchendo pelo dump");
         await preencher(d, campo, conta.nome);
         await seguinte(d, await d.tela());
       },
@@ -535,7 +568,12 @@ async function rodarCadastro({ d, conta, perguntar, log, mail, enderecoAtual, es
           // @ recusado: gera outro com mais dígitos e tenta de novo, até 5 vezes; depois a conta é descartada.
           let aceito = false;
           while (!aceito) {
-            await preencher(d, campo, conta.usuario);
+            // Coordenada fixa primeiro (13/12): um dump de conferência; sem bater, caminho por dump.
+            let digitado = await preencherCoordenada(d, CAMPO_XY.usuario, conta.usuario, (t) => campoPor(t, ["Nome de utilizador", "Username", "Nome de usuário"]));
+            if (!digitado) {
+              log("usuário: coordenada não bateu, preenchendo pelo dump");
+              await preencher(d, campo, conta.usuario);
+            }
             await esperar(2500);
             const depois = await d.tela();
             if (!recusado(depois)) {
