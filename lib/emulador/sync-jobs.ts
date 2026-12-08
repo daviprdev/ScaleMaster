@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { decrypt, encrypt } from "@/lib/encrypt";
 import { isMissingSchemaError } from "@/lib/queue-insights/load";
 import type { AtividadeInput } from "./atividade";
-import { ehDescarte, ehDesafio, parseJobSteps, renameNomeStep, type JobStep, type JobUpdate, type NovaContaInput } from "./jobs";
+import { ehDescarte, parseJobSteps, renameNomeStep, type JobStep, type JobUpdate, type NovaContaInput } from "./jobs";
 import { parseCriada } from "./payload";
 import { pastaAoTerminar } from "@/lib/vps/pastas";
 
@@ -226,9 +226,6 @@ async function atualizarDeviceVps(admin: SupabaseClient, u: JobUpdate): Promise<
       // Só a conta pausa; a estruturação com proxy morta fica parada com o erro e volta pelo Continuar.
       avisar("pausa", (await admin.from("emulator_jobs").update({ pausa: "proxy" }).eq("id", u.id).eq("kind", "nova-conta")).error);
       avisar("vps_devices.status", (await admin.from("vps_devices").update({ status: "proxy-morta" }).eq("job_id", u.id)).error);
-    } else if (u.status === "error" && (u.desafio || ehDesafio(u.error))) {
-      // Captcha no cadastro (22/11): desafio pendente. Container, proxy e sessão ficam; o Responder do card limpa o flag.
-      avisar("vps_devices.desafio", (await admin.from("vps_devices").update({ desafio: true }).eq("job_id", u.id)).error);
     } else if (u.status === "error" && (u.descartada || ehDescarte(u.error))) {
       // Captcha ou @ recusado 5 vezes: o agente já apagou container e volume; a proxy fica livre (proxiesEmUso ignora descartadas).
       avisar("vps_devices.status", (await admin.from("vps_devices").update({ status: "descartada" }).eq("job_id", u.id)).error);

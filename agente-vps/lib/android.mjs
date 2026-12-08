@@ -482,6 +482,17 @@ export class Android {
     }
     if (existente || (await estadoDocker(nomeDe(alvo)))) throw new Error(`O índice ${alvo} já está ocupado na VPS (container ${nomeDe(alvo)}).`);
     // Pool pré-ligado (13/12): container bootado com a base espera job; consumir pula a cópia de 4 GB.
+    // Pool pré-ligado: spec marcado com pool=true e container de pé é adotado por esta conta.
+    const doPool = (await this.instancias()).find((i) => i.index === alvo && lerSpec(alvo)?.pool === true && i.state !== "off");
+    if (doPool) {
+      const spec = lerSpec(alvo);
+      spec.pool = false;
+      spec.poolDesde = null;
+      spec.jobId = jobId;
+      spec.nome = nome ?? nomeDe(alvo);
+      gravarSpec(spec);
+      return { index: alvo, criada: (await inspecionar(nomeDe(alvo)))?.criada ?? spec.criada ?? null, doPool: true };
+    }
     const origem = templateIndex === 0 || templateIndex === undefined ? BASE_VOLUME : lerSpec(templateIndex)?.volume;
     if (!origem) throw new Error(`O container #${templateIndex} não existe para copiar.`);
     const { gerar } = await import("./fingerprint.mjs");
@@ -674,6 +685,56 @@ export class Android {
     gravarSpec(spec);
     if (spec.jobId) this.macsAprendidos.set(spec.jobId, mac);
     return mac;
+  }
+
+  /**
+   * Pool (13/12): exclui os vencidos e sobe clones da base até completar
+   * `tamanho`. Cada clone nasce com identidade provisória (o job que o
+   * consumir aplica a dele por recriar=true), sidecar bloqueado e spec com
+   * pool=true/poolDesde. Falha em um clone não para os outros.
+   */
+  async reporPool({ tamanho = POOL_TAMANHO_PADRAO, log = () => {} } = {}) {
+    const todos = (await this.instancias()).map((i) => lerSpec(i.index));
+    for (const index of vencidosNoPool(todos)) {
+      try {
+        await this.excluir(index, { forcar: true });
+        log(`pool: ig-${index} venceu (${Math.round(POOL_TTL_MS / 60000)} min), voltando para a base`);
+      } catch (e) {
+        log(`pool: não reciclei ig-${index}: ${e.message}`);
+      }
+    }
+    const atuais = readdirSync(PASTA_INSTANCIAS)
+      .map((f) => lerSpec(Number(/(\d+)/.exec(f)?.[1])))
+      .filter((s) => s?.pool === true).length;
+    const repos = [];
+    for (let i = atuais; i < tamanho; i++) {
+      try {
+        const index = await this.indiceLivre();
+        const identidade = gerar({ index });
+        const spec = {
+          index,
+          nome: nomeDe(index),
+          jobId: null,
+          volume: `scalemaster-${nomeDe(index)}`,
+          device: { ...identidade, index, container: nomeDe(index) },
+          proxy: null,
+          criada: new Date().toISOString(),
+          recriar: false,
+          pool: true,
+          poolDesde: new Date().toISOString(),
+        };
+        await copiarVolume(BASE_VOLUME, spec.volume);
+        gravarSpec(spec);
+        await this.criarContainer(spec);
+        await this.abrir(index);
+        repos.push(index);
+        log(`pool: ig-${index} pré-ligado (${repos.length + atuais}/${tamanho})`);
+      } catch (e) {
+        log(`pool: não reabasteci: ${e.message}`);
+        break;
+      }
+    }
+    return repos;
   }
 
   /** Desliga: docker stop (o fluxo já parou o Instagram), sidecar fora, adb desconectado. */

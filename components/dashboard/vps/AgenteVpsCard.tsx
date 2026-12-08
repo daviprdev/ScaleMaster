@@ -126,6 +126,10 @@ export function AgenteVpsCard({ agent, now, linked, prontas, queued, alerts, sen
             </Banner>
           )}
           {avisoRam && <Banner tone="warning">{avisoRam}</Banner>}
+          {/* 13/12, item F: ritmo mais rápido do lote — aviso quando o host corre com 4 ligadas e 3 cadastrando. */}
+          {cap.ligadas >= 4 && cap.maxCadastro >= 3 && (
+            <Banner tone="warning">Intervalo entre contas reduzido para 120–180 s com {cap.ligadas} ligadas e {cap.maxCadastro} cadastrando — se o captcha subir, volte por SCALEMASTER_INTERVALO_* no .env do agente.</Banner>
+          )}
           {hostPequeno(cap) && (
             <Banner tone="warning">
               {AVISO_HOST_PEQUENO} ({cap.vcpu} vCPU; com 4 ou mais a VPS roda contas em paralelo).

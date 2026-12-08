@@ -130,11 +130,10 @@ Só três coisas: captcha de token sem navegador disponível, código SMS sem pr
 
 | Sistema | Diretório | Aba no dashboard | Mecanismo | Status |
 |---------|-----------|------------------|-----------|--------|
-| **agente-vps** (redroid) | `agente-vps/` | `/dashboard/contas-vps` | Containers redroid na VPS, uma proxy por conta, adb | **Principal** |
+| **agente-vps** (redroid) | `agente-vps/` | `/dashboard/producao` | Containers redroid na VPS, uma proxy por conta, adb | **Principal** |
 
 - O caminho das contas é **redroid**. Playwright existe só para o OTP (`agente-vps/lib/otp.mjs`, portal de OTP em navegador headless) — é a única dependência de Playwright do projeto.
-- `agente-vps-v2/` (Patchright) e a aba Contas AdsPower foram removidos em 06/12; as tabelas `ads_*` ficam no banco como legado documentado.
-- `agente-adspower/` permanece no repositório como legado, sem rota no SaaS.
+- `agente-vps-v2/` (Patchright), a aba Contas AdsPower, `agente-adspower/` e `agente-win/` foram removidos em 08/12; as tabelas `ads_*` ficam no banco como legado documentado. A aba única é `/dashboard/producao` (lote no topo, infra da VPS no rodapé); captcha no cadastro é terminal (ALERTA_ROBO, descarta container e volume).
 
 ## Divisão de trabalho (fixa)
 

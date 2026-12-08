@@ -49,6 +49,8 @@ export interface VpsCapacidade {
   hostTeste: boolean;
   /** MemAvailable do host do agente em MB (agente 1.9.5+); null = agente antigo (o app lê o próprio /proc/meminfo). */
   ramDisponivelMb: number | null;
+  /** Intervalo mínimo entre contas do lote no agente, em ms (13/12, padrão 120000); undefined = agente antigo. */
+  intervaloMinMs?: number | null;
 }
 
 export interface ProcessoRss {
@@ -108,7 +110,7 @@ export interface VpsSessaoProxy {
 
 export interface VpsJob extends Omit<EmulatorJob, "kind"> {
   /** estruturacao = Estruturar desta aba (lib/vps/estruturacao.ts): segunda linha do card da conta. */
-  kind: EmulatorJob["kind"] | "estruturacao";
+  kind: EmulatorJob["kind"] | "estruturacao" | "aquecer";
   loteId: string | null;
   pausa: "proxy" | null;
   versaoIg: string | null;

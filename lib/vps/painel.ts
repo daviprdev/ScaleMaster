@@ -1,4 +1,4 @@
-import { ALERTA_ROBO, ehDesafio, type JobStatus } from "@/lib/emulador/jobs";
+import { ALERTA_ROBO, type JobStatus } from "@/lib/emulador/jobs";
 import type { VpsJob } from "./types";
 
 /**
@@ -35,15 +35,12 @@ export function loteAtual(jobs: readonly VpsJob[]): LoteAtivo | null {
   return { loteId, jobs: doLote };
 }
 
-export type Contadores = Record<JobStatus, number> & { suspensas: number };
+export type Contadores = Record<JobStatus, number>;
 
-/** Na fila / Rodando / Criadas / Falhas / Suspensas do lote. Desafio pendente (captcha) é suspensa, não falha. */
+/** Na fila / Rodando / Criadas / Falhas do lote. */
 export function contadoresDoLote(jobs: readonly VpsJob[]): Contadores {
-  const c: Contadores = { queued: 0, running: 0, done: 0, error: 0, suspensas: 0 };
-  for (const j of jobs) {
-    if (ehDesafio(j.status === "error" ? j.error : null)) c.suspensas += 1;
-    else c[j.status] += 1;
-  }
+  const c: Contadores = { queued: 0, running: 0, done: 0, error: 0 };
+  for (const j of jobs) c[j.status] += 1;
   return c;
 }
 
@@ -141,10 +138,9 @@ export function diferencasDeLog(
       const rotulo = rotulos.get(s.key) ?? s.key;
       if (s.status === "running") linha(job, rotulo, "…", false);
       else if (s.status === "done") linha(job, rotulo, `ok${s.message ? ` · ${s.message}` : ""}`, false);
-      // Desafio pendente não é falha: a linha sai sem o vermelho.
-      else if (s.status === "error") linha(job, rotulo, s.message ?? "falhou", !ehDesafio(s.message));
+      else if (s.status === "error") linha(job, rotulo, s.message ?? "falhou", true);
     }
-    if (job.error && job.error !== (prev?.error ?? null)) linha(job, "conta", rotuloAlerta(job.error) ?? job.error, !ehDesafio(job.error));
+    if (job.error && job.error !== (prev?.error ?? null)) linha(job, "conta", rotuloAlerta(job.error) ?? job.error, true);
     const pedido = job.prompt?.texto ?? null;
     if (pedido && pedido !== (prev?.prompt ?? null)) linha(job, "esperando você", pedido, false);
     if (job.status === "done" && prev && prev.status !== "done") linha(job, "conta", concluido, false);
@@ -157,6 +153,24 @@ export function acrescentarLog(atual: readonly LinhaLog[], novas: readonly Linha
   if (novas.length === 0) return atual as LinhaLog[];
   const juntas = [...atual, ...novas];
   return juntas.length > LOG_MAX ? juntas.slice(juntas.length - LOG_MAX) : juntas;
+}
+
+/**
+ * Média de duração por etapa (13/12, item G): junta os `ms` que o agente manda
+ * em cada step concluído, por chave. Agente antigo (sem ms) não entra.
+ */
+export function mediaPorEtapa(jobs: readonly VpsJob[]): Map<string, number> {
+  const soma = new Map<string, { total: number; n: number }>();
+  for (const j of jobs) {
+    for (const s of j.steps) {
+      if (s.status !== "done" || typeof s.ms !== "number" || !(s.ms >= 0)) continue;
+      const atual = soma.get(s.key) ?? { total: 0, n: 0 };
+      atual.total += s.ms;
+      atual.n += 1;
+      soma.set(s.key, atual);
+    }
+  }
+  return new Map([...soma].map(([k, v]) => [k, Math.round(v.total / v.n)]));
 }
 
 /**

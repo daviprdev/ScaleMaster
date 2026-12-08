@@ -41,13 +41,14 @@ import { esperar } from "./lib/processo.mjs";
 import { ProxyMorta, validar } from "./lib/rede.mjs";
 import { proxyUsavel, testarProxy } from "./lib/teste-proxy.mjs";
 import { IntervaloEntreContas, Semaforo, capacidade, criarWatchdog, limparOrfaos, limparOrfaosAntigos, maioresConsumidores } from "./lib/supervisor.mjs";
+import { POOL_TAMANHO_PADRAO } from "./lib/android.mjs";
 import { TAREFAS } from "./tarefas/index.mjs";
 import { versoesDisponiveis } from "./fluxos/apk.mjs";
 import { pararInstagram } from "./fluxos/instagram.mjs";
 import { semPerguntar } from "./fluxos/dono.mjs";
 import { FLUXOS, PASTA_SESSOES } from "./fluxos/nova-conta.mjs";
 
-const VERSAO = "1.9.46";
+const VERSAO = "1.9.47";
 const AGENT_KIND = "vps";
 /** "Instância" -1 = a VPS em si: só a automação rebuild-imagem roda nela (igual a lib/emulador/payload.ts). */
 const PC_INDEX = -1;
@@ -448,6 +449,7 @@ async function rodarAgente() {
   let reenviarMidias = 0;
   let orfaosLimpos = false;
   let topRss = [];
+  let proximoPool = 0;
   // Boot: pede ao SaaS os containers que ele conhece (vps_devices e fila) até limpar os órfãos velhos uma vez.
   let orfaosAntigosVistos = false;
 
@@ -470,6 +472,12 @@ async function rodarAgente() {
     if (driver && !orfaosLimpos) {
       orfaosLimpos = true;
       await limparOrfaos((i) => driver.fechar(i), log).catch((e) => log(`órfãos: ${e.message}`));
+    }
+
+    // Pool pré-ligado (13/12): repor a cada 5 min, fora da vaga de nenhum job.
+    if (driver && Date.now() >= proximoPool) {
+      proximoPool = Date.now() + 5 * 60_000;
+      driver.reporPool({ tamanho: POOL_TAMANHO_PADRAO, log: (m) => log(m) }).catch((e) => log(`pool: ${e.message}`));
     }
 
     let erroDriver = driver ? null : erroLocalizar;
