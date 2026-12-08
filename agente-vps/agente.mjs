@@ -48,7 +48,7 @@ import { pararInstagram } from "./fluxos/instagram.mjs";
 import { semPerguntar } from "./fluxos/dono.mjs";
 import { FLUXOS, PASTA_SESSOES } from "./fluxos/nova-conta.mjs";
 
-const VERSAO = "1.9.47";
+const VERSAO = "1.9.48";
 const AGENT_KIND = "vps";
 /** "Instância" -1 = a VPS em si: só a automação rebuild-imagem roda nela (igual a lib/emulador/payload.ts). */
 const PC_INDEX = -1;
@@ -182,7 +182,23 @@ async function executar(driver, comando) {
   }
   if (comando.action === "delete") {
     // Só apaga se o índice ainda é o container que a aba mostrou (o índice é reaproveitado depois).
-    const atual = await driver.instancia(index);
+    // Instância antiga sem retrato nem container = já apagada: done em vez de falha (o botão Excluir da aba
+    // não podia limpar a linha). Sem retrato mas com container no Docker, apaga o container à mão.
+    let atual = null;
+    try {
+      atual = await driver.instancia(index);
+    } catch {
+      const existe = await driver.existeContainer?.(index);
+      if (!existe) {
+        // Retrato perdido por inteiro: limpa o que sobrou (volume/props podem existir) para a linha sumir da aba.
+        await driver.apagarContainerSolto(index, { log: (m) => log(`[excluir ig-${index}] ${m}`) });
+        log(`Container ig-${index} sem retrato nem container: sobras apagados, linha removida.`);
+        return null;
+      }
+      await driver.apagarContainerSolto(index, { log: (m) => log(`[excluir ig-${index}] ${m}`) });
+      log(`Container ig-${index} sem retrato: container e volume apagados à mão.`);
+      return null;
+    }
     const esperado = String(comando.params?.nome ?? "");
     // Remover da aba manda o id da conta: container com a label dela é o dela, mesmo recriado (Created novo) ou renomeado.
     const conta = typeof comando.params?.conta === "string" ? comando.params.conta : undefined;

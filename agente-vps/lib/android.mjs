@@ -6,7 +6,7 @@ import { apagarVolume, conferirQuota, copiarVolume, prune } from "./disco.mjs";
 import { aplicarProps, gerar, propsDe } from "./fingerprint.mjs";
 import { esperar, rodar, trecho } from "./processo.mjs";
 import { capacidade } from "./supervisor.mjs";
-import { IMAGEM_SIDECAR, colisao, enderecoDe, enderecosVivos, garantirBridge, garantirRede, nomeSidecar, pararSidecar, redeSumiu, soltarRede, subirSidecar } from "./rede.mjs";
+import { IMAGEM_SIDECAR, colisao, enderecoDe, enderecosVivos, garantirBridge, garantirRede, nomeSidecar, pararSidecar, redeDoLote, redeSumiu, soltarRede, subirSidecar } from "./rede.mjs";
 
 /**
  * Driver dos containers redroid. Mesma superfície da classe MuMu de
@@ -746,6 +746,24 @@ export class Android {
     if (status === "running") await docker(["stop", "-t", "30", nome], 120_000);
     await pararSidecar(nome);
     this.prontos.delete(index);
+  }
+
+  /** Container ig-<index> existe no Docker (ligado ou não)? */
+  async existeContainer(index) {
+    return (await inspecionar(nomeDe(index))) !== null;
+  }
+
+  /** Apaga container e volume de um ig-<index> SEM retrato (identidade perdida): nada de conferências, só destruição. */
+  async apagarContainerSolto(index, { log = () => {} } = {}) {
+    const nome = nomeDe(index);
+    await pararSidecar(nome);
+    if ((await inspecionar(nome)) !== null) await docker(["rm", "-f", nome], 120_000);
+    await apagarVolume(`scalemaster-${nome}`).catch(() => {});
+    await apagarVolume(`scalemaster-${nome}`.replace("scalemaster-scalemaster", "scalemaster"));
+    rmSync(path.join(PASTA_PROPS, nome), { recursive: true, force: true });
+    await soltarRede(redeDoLote(0));
+    await prune([BASE_VOLUME, ...this.volumesVivos()]);
+    log(`${nome} (sem retrato) apagado do Docker com o volume`);
   }
 
   /**
