@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { Dispositivo, PORTA_BASE, serialDe } from "./adb.mjs";
 import { apagarVolume, conferirQuota, copiarVolume, prune } from "./disco.mjs";
-import { aplicarProps, propsDe } from "./fingerprint.mjs";
+import { aplicarProps, gerar, propsDe } from "./fingerprint.mjs";
 import { esperar, rodar, trecho } from "./processo.mjs";
 import { capacidade } from "./supervisor.mjs";
 import { IMAGEM_SIDECAR, colisao, enderecoDe, enderecosVivos, garantirBridge, garantirRede, nomeSidecar, pararSidecar, redeSumiu, soltarRede, subirSidecar } from "./rede.mjs";
