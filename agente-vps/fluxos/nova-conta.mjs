@@ -16,6 +16,13 @@ import { conferirCaixa, criarCaixa, provedorDe } from "./caixa.mjs";
 import { criarAjuda } from "./dono.mjs";
 import { ESTRUTURACAO } from "./estruturacao.mjs";
 import { abrirInstagram, editarPerfil, pararInstagram, postarStory, destacarStory, proxyLigada, trocarFoto } from "./instagram.mjs";
+import { abrirDestaque as abrirDestaqueOauth, abrirPerfilAlvo, aceitarConviteDaConta, confirmar as confirmarOauth, consentir, garantirPerfilAlvo, tocarLinkDoDestaque, tornarProfissional } from "./oauth.mjs";
+import { convidarTestador } from "../lib/otp.mjs";
+
+/** Erros nomeados das 9 etapas do bloco OAuth (NOVA_CONTA, 09/12): o job para com um deles. */
+export const CONVITE_FALHOU = "CONVITE_FALHOU";
+export const ACEITE_FALHOU = "ACEITE_FALHOU";
+export { CONEXAO_OUTRA_CONTA } from "../lib/estrutura.mjs";
 
 /**
  * Criar conta na VPS (aba Contas VPS). Cada etapa recebe
@@ -349,27 +356,34 @@ export const NOVA_CONTA = [
       }
     },
   },
-  // Convite (operador) → aceitar (dentro do app). Sem app configurado no lote, as duas pulam.
+  // Convite (operador, navegador) → aceitar (dentro do app).
   {
     chave: "convite",
     rotulo: "Convite de testador no painel da Meta",
     async rodar({ input, log }) {
       const app = input?.app ?? null;
       if (!app?.igAppId || !input?.conta?.usuario) return "sem app configurado: convite pulado";
-      // decisão: o convite real roda pela tarefa meta-convite (navegador do operador); aqui marca intenção.
-      log(`convite: app ${app.igAppId} + @${input.conta.usuario} agendado para o operador`);
-      return `app ${app.igAppId} + @${input.conta.usuario}`;
+      try {
+        const r = await convidarTestador({ appId: app.igAppId, usuario: input.conta.usuario, timeoutMs: 120_000, log });
+        return r?.resultado ?? `app ${app.igAppId} + @${input.conta.usuario}`;
+      } catch (e) {
+        throw new Error(`${CONVITE_FALHOU}: ${e.message}`);
+      }
     },
   },
   {
     chave: "aceitar",
     rotulo: "Aceitar o convite dentro do Instagram",
-    async rodar({ input, log }) {
-      const app = input?.app ?? null;
+    async rodar(ctx) {
+      const app = ctx.input?.app ?? null;
       if (!app?.igAppId) return "sem app configurado: aceitar pulado";
-      // decisão: a aceitação real acontece no fluxo estruturação; aqui mantém o espaço da etapa.
-      log("aceitar: etapa delegada à estruturação");
-      return "etapa delegada à estruturação";
+      try {
+        const d = await ctx.dispositivo();
+        const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+        return await aceitarConviteDaConta(c, { conta: ctx.input?.conta ?? null, app });
+      } catch (e) {
+        throw new Error(`${ACEITE_FALHOU}: ${e.message}`);
+      }
     },
   },
   {
@@ -447,63 +461,72 @@ export const NOVA_CONTA = [
       return `destaque ${pos.legendaDestaque}`;
     },
   },
-  // Etapas de alvo (perfil do app → destaque → link → profissional → permitir → confirmar) e aquecer:
-  // a estruturação atual (fluxos/estruturacao.mjs, kind 'estruturacao') cobre todos. Enquanto a conta é
-  // criada e o estruturar ainda é um job separado, estas etapas ficam como marcos — "agendado" ao lote.
+  // Bloco OAuth (abrirPerfil → abrirDestaque → tocarLink → profissional → permitir → confirmar):
+  // reusa as funções de fluxos/oauth.mjs. As chaves foram renomeadas (perfil/destaque/link → abrir*/tocarLink)
+  // para não colidirem com a entrada "perfil" do agente antigo em AGENTE_PARA_SPEC (lib/vps/jobs.ts).
   {
-    chave: "perfil",
+    chave: "abrirPerfil",
     rotulo: "Abrir perfil do app pelo deep link",
-    async rodar({ input, log }) {
-      const perfil = input?.app?.perfilDestaque ?? null;
+    async rodar(ctx) {
+      const perfil = ctx.input?.app?.perfilDestaque ?? null;
       if (!perfil) return "sem perfil-alvo no lote: pulando";
-      log(`perfil: @${perfil} agendado para a estruturação`);
-      return `@${perfil} agendado para a estruturação`;
+      const d = await ctx.dispositivo();
+      const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+      return await abrirPerfilAlvo(c, perfil);
     },
   },
   {
-    chave: "destaque",
+    chave: "abrirDestaque",
     rotulo: "Abrir o destaque do app",
-    async rodar({ input, log }) {
-      const destaque = input?.app?.nomeDestaque ?? null;
-      if (!destaque) return "sem destaque no lote: pulando";
-      log(`destaque: ${destaque} agendado para a estruturação`);
-      return `destaque ${destaque} agendado para a estruturação`;
+    async rodar(ctx) {
+      const app = ctx.input?.app ?? null;
+      if (!app?.nomeDestaque || !app?.perfilDestaque) return "sem destaque no lote: pulando";
+      const d = await ctx.dispositivo();
+      const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+      await garantirPerfilAlvo(c, app.perfilDestaque);
+      return await abrirDestaqueOauth(c, app.nomeDestaque);
     },
   },
   {
-    chave: "link",
+    chave: "tocarLink",
     rotulo: "Tocar no sticker do destaque",
-    async rodar({ input, log }) {
-      if (!input?.app?.nomeDestaque) return "sem destaque no lote: pulando";
-      log("link: agendado para a estruturação");
-      return "agendado para a estruturação";
+    async rodar(ctx) {
+      const app = ctx.input?.app ?? null;
+      if (!app?.link || !app?.nomeDestaque) return "sem link/destaque no lote: pulando";
+      const d = await ctx.dispositivo();
+      const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+      return await tocarLinkDoDestaque(c, { link: app.link, destaque: app.nomeDestaque, perfil: app.perfilDestaque ?? "" });
     },
   },
   {
     chave: "profissional",
     rotulo: "Mudar para conta profissional (se oferecido)",
-    async rodar({ input, log }) {
-      if (!input?.app?.igAppId) return "sem app no lote: pulando";
-      log("profissional: agendado para a estruturação");
-      return "agendado para a estruturação";
+    async rodar(ctx) {
+      if (!ctx.input?.app?.igAppId) return "sem app no lote: pulando";
+      const d = await ctx.dispositivo();
+      const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+      return await tornarProfissional(c);
     },
   },
   {
     chave: "permitir",
     rotulo: "Tocar em Permitir/Autorizar",
-    async rodar({ input, log }) {
-      if (!input?.app?.igAppId) return "sem app no lote: pulando";
-      log("permitir: agendado para a estruturação");
-      return "agendado para a estruturação";
+    async rodar(ctx) {
+      if (!ctx.input?.app?.igAppId) return "sem app no lote: pulando";
+      const d = await ctx.dispositivo();
+      const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+      return await consentir(c, ctx.input?.conta?.usuario);
     },
   },
   {
     chave: "confirmar",
     rotulo: "Confirmar a conexão (Conta conectada ou @ divergente)",
-    async rodar({ input, log }) {
-      if (!input?.app?.igAppId) return "sem app no lote: pulando";
-      log("confirmar: agendado para a estruturação");
-      return "agendado para a estruturação";
+    async rodar(ctx) {
+      if (!ctx.input?.app?.igAppId) return "sem app no lote: pulando";
+      const d = await ctx.dispositivo();
+      const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+      // confirmar da estruturacao devolve mensagem ou lança CONEXAO_OUTRA_CONTA quando o @ da página não bate.
+      return await confirmarOauth(c, ctx.input?.conta?.usuario);
     },
   },
   {

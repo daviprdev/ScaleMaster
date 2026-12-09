@@ -270,4 +270,11 @@ export interface VpsContaInput {
   fotoPerfil?: string;
   /** Pós-criação (06/12): bio e story aplicados pelo agente depois do perfil. Ausente = nada a fazer. */
   posCriacao?: { bio: string; legendaSticker: string; legendaDestaque: string; linkStory: string };
+  /**
+   * App Meta escolhido no lote (09/12): o SaaS resolve a partir de `prod_apps_meta`
+   * (perfilDestaque, nomeDestaque, link, nome do app) e injeta `igAppId` do env.
+   * Ausente = NOVA_CONTA pula convite/aceitar/abrirPerfil/abrirDestaque/tocarLink/
+   * profissional/permitir/confirmar (APP_AUSENTE no envio, não aqui).
+   */
+  app?: { igAppId: string; nome: string; perfilDestaque: string; nomeDestaque: string; link: string };
 }

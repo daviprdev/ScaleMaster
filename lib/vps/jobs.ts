@@ -33,9 +33,9 @@ export const VPS_FLUXO: ReadonlyArray<{ key: string; label: string }> = [
   { key: "bio", label: "Preencher a bio (pool)" },
   { key: "story", label: "Postar o story com o sticker (pool)" },
   { key: "destacar", label: "Destacar o story (pool)" },
-  { key: "perfil", label: "Abrir o perfil pelo deep link" },
-  { key: "destaque", label: "Abrir o destaque do app" },
-  { key: "link", label: "Tocar no sticker do destaque" },
+  { key: "abrirPerfil", label: "Abrir o perfil pelo deep link" },
+  { key: "abrirDestaque", label: "Abrir o destaque do app" },
+  { key: "tocarLink", label: "Tocar no sticker do destaque" },
   { key: "profissional", label: "Virar conta profissional (se oferecido)" },
   { key: "permitir", label: "Tocar em Permitir/Autorizar" },
   { key: "confirmar", label: "Confirmar a conexão (ou @ divergente)" },
@@ -47,13 +47,15 @@ export const VPS_FLUXO: ReadonlyArray<{ key: string; label: string }> = [
 /**
  * Mapa de compatibilidade: agente velho (15 chaves) → sub-itens da lista de 26.
  * A partir de 09/12 o agente reporta as 26 chaves do spec diretamente, então a
- * identidade vale para essas. A entrada "perfil"/"pos" composta é mantida para
- * ler jobs antigos que ainda tenham steps com essas chaves no banco.
+ * identidade vale para essas. As chaves "perfil" e "pos" do agente antigo são
+ * mapeadas para os sub-itens reais do spec; os jobs novos usam `abrirPerfil`,
+ * `abrirDestaque` e `tocarLink` para não colidirem com a entrada "perfil" do
+ * agente antigo (foto + abrirPerfil).
  */
 export const AGENTE_PARA_SPEC: Readonly<Record<string, readonly string[]>> = {
-  // compat com jobs antigos:
-  "perfil-velho": ["foto", "perfil"],
-  "pos-velho": ["bio", "story", "destacar"],
+  // compat com jobs antigos (as chaves reais em emulator_jobs.steps são "perfil" e "pos"):
+  perfil: ["foto", "abrirPerfil"],
+  pos: ["bio", "story", "destacar"],
   // identidade do spec (não indexada mas mantém intenção: qualquer chave
   // desconhecida em expandirEtapasFeitas mapeia para si mesma).
 };
@@ -340,7 +342,7 @@ export function stepsAfterProxyChange(steps: readonly JobStep[]): JobStep[] {
     // agente velho (composto):
     "perfil", "pos",
     // spec 26 etapas (pós-cadastro, dependem da proxy/sessão):
-    "convite", "aceitar", "foto", "bio", "story", "destacar", "destaque", "link", "profissional", "permitir", "confirmar", "aquecer", "sessao",
+    "convite", "aceitar", "foto", "bio", "story", "destacar", "abrirPerfil", "abrirDestaque", "tocarLink", "profissional", "permitir", "confirmar", "aquecer", "sessao",
   ]);
   return steps.filter((s) => s.status === "done" && !refazer.has(s.key));
 }

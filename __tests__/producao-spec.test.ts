@@ -68,7 +68,7 @@ describe("Produção: fluxo e tarefas (D, F)", () => {
     expect(VPS_FLUXO_KEYS).toEqual([
       "copiar", "ids", "fingerprint", "geo", "nome", "abrir", "instagram", "rede",
       "limpar", "email", "cadastro", "convite", "aceitar", "foto", "bio", "story",
-      "destacar", "perfil", "destaque", "link", "profissional", "permitir", "confirmar",
+      "destacar", "abrirPerfil", "abrirDestaque", "tocarLink", "profissional", "permitir", "confirmar",
       "aquecer", "sessao", "fechar",
     ]);
     expect(VPS_FLUXO.length).toBe(26);

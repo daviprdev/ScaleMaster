@@ -12,6 +12,7 @@ import { proxyChaveDe, redeDe } from "@/lib/vps/load";
 import { ramDoAgente } from "@/lib/vps/ram";
 import { colisaoDeIdentidade, novoDevice, proximaRede, proximosIndices } from "@/lib/vps/device";
 import { gerarPessoa } from "@/lib/vps/pessoa";
+import { APP_AUSENTE } from "@/lib/vps/estruturacao";
 import type { VpsContaInput } from "@/lib/vps/types";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +50,15 @@ export async function POST(req: NextRequest) {
   const { data: app } = await admin.from("prod_apps_meta").select("id, nome, link_add, perfil_destaque, nome_destaque, ativo").eq("id", appId).eq("user_id", user.id).maybeSingle();
   if (!app) return NextResponse.json({ error: "App Meta não encontrado." }, { status: 404 });
   if (!app.ativo) return NextResponse.json({ error: "O app Meta está inativo." }, { status: 409 });
+  // igAppId sai do .env (global: NEXT_PUBLIC_META_CLIENT_ID): sem ele o fluxo de convite/aceitar não roda.
+  const igAppId = process.env.NEXT_PUBLIC_META_CLIENT_ID ?? "";
+  if (!igAppId) return NextResponse.json({ error: `${APP_AUSENTE}: NEXT_PUBLIC_META_CLIENT_ID vazio no servidor.` }, { status: 400 });
+  // decisão: perfilDestaque, nomeDestaque e link do app são obrigatórios — sem eles o convite/aceitar quebra silencioso.
+  const perfilDestaque = String(app.perfil_destaque ?? "").trim();
+  const nomeDestaque = String(app.nome_destaque ?? "").trim();
+  const linkAdd = String(app.link_add ?? "").trim();
+  if (!perfilDestaque || !nomeDestaque || !linkAdd) return NextResponse.json({ error: `${APP_AUSENTE}: o app "${app.nome}" está sem perfilDestaque, nomeDestaque ou link.` }, { status: 400 });
+  const appDoLote = { igAppId, nome: String(app.nome ?? ""), perfilDestaque, nomeDestaque, link: linkAdd };
 
   // OTPs: quantidade = linhas válidas; código repetido bloqueia (item 17).
   const linhasOtp = String(body.codigos ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -194,6 +204,7 @@ export async function POST(req: NextRequest) {
       device,
       fotoPerfil: fotosPerfil[i % fotosPerfil.length],
       posCriacao: { bio, legendaSticker, legendaDestaque, linkStory },
+      app: appDoLote,
     };
     const { data: job, error } = await admin
       .from("emulator_jobs")
