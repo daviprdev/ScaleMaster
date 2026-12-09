@@ -12,7 +12,7 @@ import { proxyChaveDe, redeDe } from "@/lib/vps/load";
 import { ramDoAgente } from "@/lib/vps/ram";
 import { colisaoDeIdentidade, novoDevice, proximaRede, proximosIndices } from "@/lib/vps/device";
 import { gerarPessoa } from "@/lib/vps/pessoa";
-import { APP_AUSENTE } from "@/lib/vps/estruturacao";
+import { APP_AUSENTE, resolverIgAppId } from "@/lib/vps/estruturacao";
 import type { VpsContaInput } from "@/lib/vps/types";
 
 export const dynamic = "force-dynamic";
@@ -47,12 +47,14 @@ export async function POST(req: NextRequest) {
   const { data: modelo } = await admin.from("prod_modelos").select("id, nome, ativo").eq("id", modeloId).eq("user_id", user.id).maybeSingle();
   if (!modelo) return NextResponse.json({ error: "Modelo não encontrado." }, { status: 404 });
   if (!modelo.ativo) return NextResponse.json({ error: "O modelo está inativo." }, { status: 409 });
-  const { data: app } = await admin.from("prod_apps_meta").select("id, nome, link_add, perfil_destaque, nome_destaque, ativo").eq("id", appId).eq("user_id", user.id).maybeSingle();
+  // 09/12: ig_app_id agora vive em prod_apps_meta (migration prod_apps_meta_ig_app_id).
+  // Fallback para NEXT_PUBLIC_META_CLIENT_ID quando a linha não tem (conta antiga).
+  const { data: app } = await admin.from("prod_apps_meta").select("id, nome, link_add, perfil_destaque, nome_destaque, ig_app_id, ativo").eq("id", appId).eq("user_id", user.id).maybeSingle();
   if (!app) return NextResponse.json({ error: "App Meta não encontrado." }, { status: 404 });
   if (!app.ativo) return NextResponse.json({ error: "O app Meta está inativo." }, { status: 409 });
-  // igAppId sai do .env (global: NEXT_PUBLIC_META_CLIENT_ID): sem ele o fluxo de convite/aceitar não roda.
-  const igAppId = process.env.NEXT_PUBLIC_META_CLIENT_ID ?? "";
-  if (!igAppId) return NextResponse.json({ error: `${APP_AUSENTE}: NEXT_PUBLIC_META_CLIENT_ID vazio no servidor.` }, { status: 400 });
+  const resolvido = resolverIgAppId(app, process.env.NEXT_PUBLIC_META_CLIENT_ID);
+  if ("error" in resolvido) return NextResponse.json({ error: resolvido.error }, { status: 400 });
+  const igAppId = resolvido.igAppId;
   // decisão: perfilDestaque, nomeDestaque e link do app são obrigatórios — sem eles o convite/aceitar quebra silencioso.
   const perfilDestaque = String(app.perfil_destaque ?? "").trim();
   const nomeDestaque = String(app.nome_destaque ?? "").trim();

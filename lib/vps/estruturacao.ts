@@ -34,6 +34,19 @@ export const CONEXAO_OUTRA_CONTA = "CONEXAO_OUTRA_CONTA";
 /** O app Meta escolhido para o lote não existe mais no painel (apagado ou chave trocada). */
 export const APP_AUSENTE = "APP_AUSENTE";
 
+/**
+ * 09/12: resolve o igAppId do lote. Prefere `prod_apps_meta.ig_app_id` da linha
+ * (coluna nova); cai em `NEXT_PUBLIC_META_CLIENT_ID` quando a linha veio sem;
+ * devolve `{ error }` quando nenhum dos dois existe.
+ */
+export function resolverIgAppId(row: { ig_app_id?: string | null; nome?: string | null } | null | undefined, envValue: string | undefined): { igAppId: string } | { error: string } {
+  const daLinha = String(row?.ig_app_id ?? "").trim();
+  const doEnv = String(envValue ?? "").trim();
+  const igAppId = daLinha || doEnv;
+  if (!igAppId) return { error: `${APP_AUSENTE}: o app "${row?.nome ?? ""}" está sem ig_app_id e NEXT_PUBLIC_META_CLIENT_ID está vazio.` };
+  return { igAppId };
+}
+
 export interface EstruturaAlvo {
   /** @ do perfil, sem o @. */
   perfil: string;
