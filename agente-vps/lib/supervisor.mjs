@@ -12,7 +12,7 @@ import { rodar, trecho } from "./processo.mjs";
  *   maxCadastro = min(clamp(floor(vCPU ÷ 2), 1, 3), maxLigadas)
  * (decisão 06/12: volta a vCPU ÷ 2 — na KVM 8 dá 4 — e maxCadastro limitado a 3,
  * porque a tradução ARM do Instagram em x86 pesa no cadastro.)
- * Cada container roda com --cpus 1 e --memory 1536m (lib/android.mjs); com
+ * Cada container roda com --cpus 1 e --memory 2048m (lib/android.mjs:MEMORIA); com
  * menos de 4 vCPU é um por vez e a aba avisa "host pequeno".
  *
  * O servidor já entrega no máximo maxCadastro contas por vez (vai no sync como
@@ -215,7 +215,7 @@ export const ORFAO_PARADO_MS = 60 * 60_000;
 
 /**
  * Quais containers de conta são órfãos velhos: sem job ativo, sem linha em
- * vps_devices (nem conta na fila) e parados há mais de 24 h.
+ * vps_devices (nem conta na fila) e parados há mais de 1 h (ORFAO_PARADO_MS).
  * `containers` = [{ nome, rodando, paradoEm, criadoEm }] (datas ISO do docker inspect);
  * `conhecidos` = nomes que o servidor conhece; `ativos` = nomes com job rodando agora.
  * @param {Array<{ nome: string, rodando: boolean, paradoEm?: string | null, criadoEm?: string | null }>} containers
@@ -248,8 +248,9 @@ export async function containersDeConta() {
 
 /**
  * Boot do agente (primeiro sync): container de conta sem job ativo e sem linha
- * em vps_devices, parado há mais de 24 h, vira `docker rm` (ele e o sidecar),
- * com log. O volume e o retrato ficam: nada da conta é apagado aqui.
+ * em vps_devices, parado há mais de 1 h (ORFAO_PARADO_MS, antes 24 h), vira
+ * `docker rm` (ele e o sidecar), com log. O volume e o retrato ficam: nada da
+ * conta é apagado aqui.
  * @param {{ conhecidos?: Iterable<string>, ativos?: Iterable<string>, log?: (m: string) => void, agora?: number, listar?: () => Promise<Array<{ nome: string, rodando: boolean, paradoEm?: string | null, criadoEm?: string | null }>>, remover?: (nome: string) => Promise<void> }} [opcoes]
  */
 export async function limparOrfaosAntigos({ conhecidos, ativos, log = () => {}, agora = Date.now(), listar = containersDeConta, remover } = {}) {
@@ -288,11 +289,19 @@ export async function containersLigados() {
  * Boot do agente: nenhum container de conta deve estar ligado sem uma conta
  * em andamento (o agente caiu no meio). Desliga todos: o Continuar na aba
  * religa o que precisar, e desligado não tem Instagram rodando sem proxy.
+ *
+ * `ehDoPool(index)` (09/12, item B): o pool roda containers ligados sem job
+ * de propósito (clones da base esperando lote). Com ela true, o container é
+ * pulado — senão o boot derrubaria o pool antes do primeiro sync.
  */
-export async function limparOrfaos(fechar, log = () => {}) {
+export async function limparOrfaos(fechar, log = () => {}, ehDoPool = () => false) {
   const ligados = await containersLigados();
   for (const nome of ligados) {
     const index = Number(nome.slice(3));
+    if (ehDoPool(index)) {
+      log(`container ${nome} ligado é do pool (spec.pool===true): mantendo`);
+      continue;
+    }
     log(`container ${nome} ligado sem conta em andamento: desligando`);
     try {
       await fechar(index);

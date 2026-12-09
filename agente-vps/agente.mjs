@@ -41,7 +41,7 @@ import { esperar } from "./lib/processo.mjs";
 import { ProxyMorta, validar } from "./lib/rede.mjs";
 import { proxyUsavel, testarProxy } from "./lib/teste-proxy.mjs";
 import { IntervaloEntreContas, Semaforo, capacidade, criarWatchdog, limparOrfaos, limparOrfaosAntigos, maioresConsumidores } from "./lib/supervisor.mjs";
-import { POOL_TAMANHO_PADRAO } from "./lib/android.mjs";
+import { POOL_TAMANHO_PADRAO, lerSpec } from "./lib/android.mjs";
 import { TAREFAS } from "./tarefas/index.mjs";
 import { versoesDisponiveis } from "./fluxos/apk.mjs";
 import { pararInstagram } from "./fluxos/instagram.mjs";
@@ -487,7 +487,8 @@ async function rodarAgente() {
     // Boot do agente: container de conta ligado sem conta em andamento é órfão (o agente caiu no meio).
     if (driver && !orfaosLimpos) {
       orfaosLimpos = true;
-      await limparOrfaos((i) => driver.fechar(i), log).catch((e) => log(`órfãos: ${e.message}`));
+      // decisão (09/12, item B): pular containers do pool (spec.pool===true) para não derrubar o pool no boot.
+      await limparOrfaos((i) => driver.fechar(i), log, (i) => lerSpec(i)?.pool === true).catch((e) => log(`órfãos: ${e.message}`));
     }
 
     // Pool pré-ligado (13/12): repor a cada 5 min, fora da vaga de nenhum job.

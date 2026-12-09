@@ -93,8 +93,12 @@ export const BASE_VOLUME = "scalemaster-base";
  * repostos em segundo plano. Container no pool há mais de POOL_TTL_MS volta
  * para a base (excluir + repor). A RAM deles já conta na guarda de abertura
  * (MemAvailable é lida antes de qualquer abrir), então nada de conta à parte.
+ *
+ * decisão (09/12, item A): POOL_TAMANHO_PADRAO = 0 até o fluxo NOVA_CONTA
+ * fechar. Libera ~4 GB de RAM enquanto a produção não roda e `reporPool`
+ * continua chamado no agente — vira no-op até o tamanho voltar a 2.
  */
-export const POOL_TAMANHO_PADRAO = 2;
+export const POOL_TAMANHO_PADRAO = 0;
 export const POOL_TTL_MS = 30 * 60_000;
 
 /** Índices dos containers do pool vencidos (poolDesde mais velho que o TTL). */
@@ -214,7 +218,7 @@ function arquivoSpec(index) {
   return path.join(PASTA_INSTANCIAS, `${nomeDe(index)}.json`);
 }
 
-function lerSpec(index) {
+export function lerSpec(index) {
   try {
     return JSON.parse(readFileSync(arquivoSpec(index), "utf8"));
   } catch {

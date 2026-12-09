@@ -40,9 +40,15 @@ export async function removerContaVps(admin: SupabaseClient, conta: ContaParaRem
       params: { nome: nome ?? container, ...(criada ? { criada } : {}), container, volume: conta.input.device.volume, conta: conta.id },
     });
     if (cmdErr) return { erro: cmdErr.message, status: 500 };
+    // decisão (09/12, item C): a linha de vps_devices FICA até o comando delete voltar como `done`
+    // no sync do agente (syncDeletes apaga depois). Antes apagava aqui e, se o agente estivesse
+    // fora/lento, o container virava órfão sem linha nem job — causa dos 100 containers em srv2155190.
+    // Marcamos `status='removendo'` para a aba e para a tela do Estruturar entenderem o estado.
+    await admin.from("vps_devices").update({ status: "removendo" }).eq("job_id", conta.id).eq("user_id", conta.userId);
+  } else {
+    // Conta sem a etapa `copiar` done (nunca virou container): a linha é artefato antigo e some aqui mesmo.
+    await admin.from("vps_devices").delete().eq("job_id", conta.id).eq("user_id", conta.userId);
   }
-
-  await admin.from("vps_devices").delete().eq("job_id", conta.id).eq("user_id", conta.userId);
   const { data, error } = await admin.from("emulator_jobs").delete().eq("id", conta.id).eq("user_id", conta.userId).neq("status", "running").select("id");
   if (error) return { erro: error.message, status: 500 };
   if (!data?.length) return { erro: "Conta não encontrada ou rodando agora.", status: 409 };

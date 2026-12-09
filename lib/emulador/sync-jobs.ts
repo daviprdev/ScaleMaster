@@ -352,5 +352,9 @@ export async function syncDeletes(admin: SupabaseClient, agentId: string, doneId
     if (ids.length === 0) continue;
     const { error: delErr } = await admin.from("emulator_jobs").delete().in("id", ids).in("status", ["done", "error"]);
     if (delErr) throw new Error(delErr.message);
+    // decisão (09/12, item C): a linha de vps_devices some AQUI (depois do delete==done do agente),
+    // casando com o "status: removendo" de lib/vps/remover-conta.ts. Falha do delete deixa a linha.
+    const { error: devErr } = await admin.from("vps_devices").delete().in("job_id", ids);
+    if (devErr) throw new Error(devErr.message);
   }
 }
