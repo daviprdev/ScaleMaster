@@ -26,9 +26,10 @@ Plataforma SaaS de automação Instagram no **Cloudflare Workers** (desde 25/11/
 - **Limites que importam:** 128 MB de memória (vídeo vai para o Storage em fluxo, `streamOriginalToStorage`), sem disco (`public/` só pelo binding `ASSETS`, ver `lib/brand-logo.ts`), fetch para o próprio domínio não volta ao Worker (usar `lib/self-fetch.ts` / binding `WORKER_SELF_REFERENCE`).
 - **Design System:** Scale Master — escuro quase preto + azul da logo (#001244/#00498D) + prata (#BEB8BC); tokens em `app/globals.css`, primitivos em `components/ui/`, referência em `docs/design/`.
 
-### VPS antiga (desligada)
+### Duas VPS Hostinger (09/12)
 
-`2.25.244.181` (Hostinger KVM 2) ainda com os containers no ar e os 16 timers **desabilitados** desde 25/11 15:18 UTC; o DNS já não aponta para ela. Cancelamento a cargo do dono. A KVM 8 (`187.53.109.83`, agente das Contas VPS) também será cancelada.
+- **srv2155190** · `187.53.109.83` · KVM 8 · 8 vCPU / 32 GB / 400 GB · **é onde roda o agente-vps (contas)**. Trabalho de conta é só aqui.
+- **srv2006190** · `2.25.244.181` · KVM 2 · 2 vCPU / 8 GB · **site antigo e nada mais**: ainda tem o app Next.js, python-server e um gost de teste rodando; os 16 timers do Cloudflare estão desabilitados desde 25/11 15:18 UTC e o DNS não aponta mais para ela. Não mexer nela; cancelamento a cargo do dono.
 
 ## Deploy
 
@@ -194,7 +195,8 @@ O worker RPA Python (`/opt/worker-rpa`) foi desativado durante a migração. Onb
 
 ## Histórico
 
-- **2026-11-29:** abas Emulador (MuMu) e Contas VPS (redroid) removidas do SaaS: páginas, `/api/emulador`, `/api/vps`, `lib/emulador`, `lib/vps`, `agente-mumu/`, `agente-vps/`, `scripts/vps/`, SQLs e testes; tabelas `emulator_agents`, `emulator_jobs`, `emulator_commands` e `vps_devices` apagadas do Supabase. A rota `/add/<token>/convite` do link mágico continua.
+- **2026-12-09:** limpeza em srv2155190 — 100 containers órfãos + 100 volumes + 100 retratos foram apagados, preservando só `ig-1` (disco 95 → 21 GB). Causa raiz: `lib/vps/remover-conta.ts` apaga a linha de `vps_devices` antes do agente executar o comando de delete, e `limparOrfaosAntigos` esperava 24 h de parado — baixei para 1 h em `agente-vps/lib/supervisor.mjs` (a função já filtra por `conhecidos` e `ativos`).
+- **2026-11-29:** abas Emulador (MuMu) e Contas VPS (redroid) removidas do SaaS: páginas, `/api/emulador`, `/api/vps`, `lib/emulador`, `lib/vps`, `agente-mumu/`, `agente-vps/`, `scripts/vps/`, SQLs e testes. Correção (09/12): `agente-vps/` foi restaurado depois e as tabelas `emulator_agents`, `emulator_jobs`, `emulator_commands` e `vps_devices` **não** foram apagadas do Supabase — estão lá, zeradas (exceto `emulator_agents`, 1 linha do srv2155190). A rota `/add/<token>/convite` do link mágico continua.
 - **2026-11-25:** produção migrada para o Cloudflare Workers (OpenNext, plano pago). Crons no Worker desde 15:18 UTC (timers da VPS desabilitados), domínio no Worker desde 15:48 UTC. Sem FFmpeg, sem proxies, sem python-server; aba Contas VPS desligada. Roteiro em `docs/migracao-cloudflare.md`.
 - **2026-11-07:** gate do redroid vencido neste host — `binder_linux` carrega nativo no kernel 7.0.0-42; Instagram x86_64 instalado e estável na tela de login por proxy BR. Build arm64 descartado (SIGSEGV em `libnb.so`).
 - **2026-10-16:** produção 100% na VPS — crons só nos timers systemd, checkout, containers e timers padronizados como `scalemaster`.

@@ -208,8 +208,10 @@ export async function maioresConsumidores({ limite = 5 } = {}) {
   return out;
 }
 
-/** Container órfão só sai depois de parado por este tempo. */
-export const ORFAO_PARADO_MS = 24 * 60 * 60_000;
+/** Container órfão (sem conhecidos nem job ativo) só sai depois de parado por este tempo. */
+// decisão (09/12): 24 h → 1 h. A função já filtra por conhecidos e ativos, então o que chega aqui é lixo mesmo.
+// Órfãos recentes acumulavam em disco (100 containers no srv2155190) e o limpador não pegava.
+export const ORFAO_PARADO_MS = 60 * 60_000;
 
 /**
  * Quais containers de conta são órfãos velhos: sem job ativo, sem linha em
