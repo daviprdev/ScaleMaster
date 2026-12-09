@@ -31,6 +31,8 @@ export const SEM_NAVEGADOR = "SEM_NAVEGADOR";
 export const PROFISSIONAL_FALHOU = "PROFISSIONAL_FALHOU";
 /** A página confirmou um @ diferente do da conta. */
 export const CONEXAO_OUTRA_CONTA = "CONEXAO_OUTRA_CONTA";
+/** O app Meta escolhido para o lote não existe mais no painel (apagado ou chave trocada). */
+export const APP_AUSENTE = "APP_AUSENTE";
 
 export interface EstruturaAlvo {
   /** @ do perfil, sem o @. */

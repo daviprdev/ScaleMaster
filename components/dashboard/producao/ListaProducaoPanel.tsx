@@ -51,10 +51,10 @@ export function ListaProducaoPanel({
       <EmptyState
         icon={<Camera size={18} />}
         title="Nenhuma conta deste painel"
-        description="Contas enviadas pelo lote aparecem na aba Contas VPS."
+        description="Contas enviadas pelo lote aparecem na aba Produção."
         action={
-          <Link href="/dashboard/contas-vps" className="underline">
-            Abrir a aba Contas VPS
+          <Link href="/dashboard/producao" className="underline">
+            Abrir a aba Produção
           </Link>
         }
       />

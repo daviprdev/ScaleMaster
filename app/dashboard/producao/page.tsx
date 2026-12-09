@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Layers, Plus, Server } from "lucide-react";
-import { Banner, Button, ConfirmDialog, Dialog, EmptyState, Input, PageHeader, Select, Skeleton, StatTile } from "@/components/ui";
+import { Banner, Button, ConfirmDialog, Dialog, EmptyState, Input, PageHeader, Segmented, Select, Skeleton, StatTile } from "@/components/ui";
 import { mascaraData } from "@/lib/emulador/view";
 import { ModelosPanel } from "@/components/dashboard/producao/ModelosPanel";
 import { ListaProducaoPanel } from "@/components/dashboard/producao/ListaProducaoPanel";
@@ -58,6 +58,9 @@ export default function ProducaoPage() {
   const [movendo, setMovendo] = React.useState<VpsJob | null>(null);
   const [renomeando, setRenomeando] = React.useState<string | null>(null);
   const [filtroPasta, setFiltroPasta] = React.useState("");
+  // Seções em Segmented (J): Lote, Modelos, Apps, Contas. "Lote" mostra o resumo e a fila do lote,
+  // "Contas" mostra a infraestrutura. decisão: a aba padrão é Lote porque é a porta de envio.
+  const [aba, setAba] = React.useState<"lote" | "modelos" | "apps" | "contas">("lote");
   const aoAbrirPasta = React.useCallback((p: string | null) => setFiltroPasta(p ?? ""), []);
   const [jobBusy, setJobBusy] = React.useState<ReadonlySet<string>>(new Set());
   const [sending, setSending] = React.useState<ReadonlySet<string>>(new Set());
@@ -235,12 +238,24 @@ export default function ProducaoPage() {
       <PageHeader
         eyebrow="Automação"
         title="Produção"
-        description="Modelos de conta, apps Meta e o lote no topo; a infraestrutura da VPS no rodapé."
+        description="Uma aba só, em quatro seções: Lote (fila e progresso), Modelos (pools de mídia e texto), Apps (apps Meta) e Contas (infraestrutura e cards por conta)."
         actions={
           <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={() => setLoteAberto(true)}>
             Enviar lote
           </Button>
         }
+      />
+
+      <Segmented
+        aria-label="Seções da aba Produção"
+        options={[
+          { value: "lote", label: "Lote" },
+          { value: "modelos", label: "Modelos" },
+          { value: "apps", label: "Apps" },
+          { value: "contas", label: "Contas" },
+        ]}
+        value={aba}
+        onChange={(v) => setAba(v as "lote" | "modelos" | "apps" | "contas")}
       />
 
       {error && !data ? (
@@ -265,37 +280,44 @@ export default function ProducaoPage() {
           {actionError && <Banner tone="danger" onClose={() => setActionError(null)}>{actionError}</Banner>}
           {avisos.length > 0 && <Banner tone="warning" onClose={() => setAvisos([])}>{avisos.join(" ")}</Banner>}
 
-          {/* ── TOPO: o lote ─────────────────────────────────────── */}
-          <div className="grid gap-3 sm:grid-cols-4">
-            <StatTile label="Rodando" value={String(total.rodando)} hint="Container ligado, etapa em andamento" />
-            <StatTile label="Criadas" value={String(total.criadas)} hint="Cadastro, aquecimento e sessão prontos" />
-            <StatTile label="Falhas" value={String(total.falhas)} tone="negative" hint="Pararam: Continuar retoma da etapa" />
-            <StatTile label="Caídas" value={String(total.caidas)} hint="Container caiu; botão Recriar volta do zero" />
-          </div>
+          {/* ── Lote: resumo + fila do lote (zerado sem lote ativo) ────────── */}
+          {aba === "lote" && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-4">
+                <StatTile label="Rodando" value={String(data.jobs.length > 0 ? total.rodando : 0)} hint="Container ligado, etapa em andamento" />
+                <StatTile label="Criadas" value={String(data.jobs.length > 0 ? total.criadas : 0)} hint="Cadastro, convite, estrutura e conexão prontos" />
+                <StatTile label="Falhas" value={String(data.jobs.length > 0 ? total.falhas : 0)} tone="negative" hint="Pararam: Continuar retoma da etapa" />
+                <StatTile label="Caídas" value={String(data.jobs.length > 0 ? total.caidas : 0)} hint="Container caiu; botão Recriar volta do zero" />
+              </div>
+              <ListaProducaoPanel
+                jobs={data.jobs}
+                modelos={data.modelos}
+                printsAberto={null}
+                onAction={(job, action) => {
+                  if (action === "remover") void fetch(`/api/vps/contas/${encodeURIComponent(job.id)}`, { method: "DELETE" }).then(() => void load());
+                  else if (action === "continuar") void fetch(`/api/vps/contas/${encodeURIComponent(job.id)}/continuar`, { method: "POST" }).then(() => void load());
+                  else if (action === "recriar" || action === "refazer") setLoteAberto(false);
+                }}
+              />
+            </>
+          )}
 
-          {data.modelos.length === 0 && data.apps.length === 0 ? (
-            <EmptyState
-              icon={<Layers size={18} />}
-              title="Nenhum modelo ainda"
-              description="Crie o primeiro modelo e encha as pools de foto e de texto; depois cadastre o app Meta."
-            />
-          ) : null}
+          {/* ── Modelos e Apps (ambos cabem em ModelosPanel; cada aba foca uma parte) ────── */}
+          {(aba === "modelos" || aba === "apps") && (
+            <>
+              {data.modelos.length === 0 && data.apps.length === 0 ? (
+                <EmptyState
+                  icon={<Layers size={18} />}
+                  title={aba === "modelos" ? "Nenhum modelo ainda" : "Nenhum app Meta ainda"}
+                  description={aba === "modelos" ? "Crie o primeiro modelo e encha as pools de foto e de texto; depois cadastre o app Meta." : "Cadastre um app Meta (link /add/<token>, perfil que hospeda o destaque, nome do destaque)."}
+                />
+              ) : null}
+              <ModelosPanel modelos={data.modelos} apps={data.apps} available={data.available} onChanged={() => void load()} />
+            </>
+          )}
 
-          <ModelosPanel modelos={data.modelos} apps={data.apps} available={data.available} onChanged={() => void load()} />
-
-          <ListaProducaoPanel
-            jobs={data.jobs}
-            modelos={data.modelos}
-            printsAberto={null}
-            onAction={(job, action) => {
-              if (action === "remover") void fetch(`/api/vps/contas/${encodeURIComponent(job.id)}`, { method: "DELETE" }).then(() => void load());
-              else if (action === "continuar") void fetch(`/api/vps/contas/${encodeURIComponent(job.id)}/continuar`, { method: "POST" }).then(() => void load());
-              else if (action === "recriar" || action === "refazer") setLoteAberto(false);
-            }}
-          />
-
-          {/* ── RODAPÉ: a infraestrutura ─────────────────────────── */}
-          {!vpsCarregada ? (
+          {/* ── Contas: infraestrutura da VPS, progresso e cards por conta ───────────── */}
+          {aba === "contas" && (!vpsCarregada ? (
             <Skeleton height="220px" />
           ) : vps && !vps.available ? (
             <Banner tone="warning">
@@ -384,7 +406,7 @@ export default function ProducaoPage() {
                 </div>
               )}
             </div>
-          ) : null}
+          ) : null)}
         </>
       )}
 

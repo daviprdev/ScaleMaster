@@ -8,24 +8,55 @@ export type { RamHost } from "./types";
  * fica em agente-vps/fluxos/nova-conta.mjs (mesmas chaves de etapa).
  */
 
-/** Etapas na ordem (iguais às de agente-vps/fluxos/nova-conta.mjs). Aquecimento virou job próprio (13/12): não tem etapa aqui. */
+/**
+ * NOVA_CONTA — 26 etapas, nesta ordem (uma só porta: criar + estruturar + conectar).
+ * O agente da VPS executa cada chave em agente-vps/fluxos/nova-conta.mjs; etapas
+ * ainda não reportadas natívamente (perfil composto, pós) são derivadas pelo mapa
+ * AGENTE_PARA_SPEC abaixo, para a barra de progresso casar hoje e no dia da
+ * separação total no agente. aquecer, sessao, fechar permanecem como estão.
+ */
 export const VPS_FLUXO: ReadonlyArray<{ key: string; label: string }> = [
   { key: "copiar", label: "Criar o container a partir da imagem base" },
   { key: "ids", label: "Android ID, serial e MAC" },
   { key: "fingerprint", label: "Aplicar o perfil do aparelho" },
   { key: "geo", label: "Validar a proxy e o país" },
   { key: "nome", label: "Dar o nome da conta ao container" },
-  { key: "abrir", label: "Ligar o container" },
+  { key: "abrir", label: "Ligar o container (props, ABI, kill switch)" },
   { key: "instagram", label: "Instalar o Instagram (APK pinado)" },
-  { key: "rede", label: "Subir a proxy no container (redsocks)" },
+  { key: "rede", label: "Subir a proxy no container (sidecar, netns)" },
   { key: "limpar", label: "Preparar o Instagram para o cadastro" },
   { key: "email", label: "Conferir a caixa de e-mail" },
   { key: "cadastro", label: "Criar a conta no Instagram" },
-  { key: "perfil", label: "Foto e nome de exibição" },
-  { key: "pos", label: "Bio, story e destaque do lote" },
+  { key: "convite", label: "Convite de testador (Meta, operador)" },
+  { key: "aceitar", label: "Aceitar o convite dentro do Instagram" },
+  { key: "foto", label: "Trocar a foto de perfil (pool)" },
+  { key: "bio", label: "Preencher a bio (pool)" },
+  { key: "story", label: "Postar o story com o sticker (pool)" },
+  { key: "destacar", label: "Destacar o story (pool)" },
+  { key: "perfil", label: "Abrir o perfil pelo deep link" },
+  { key: "destaque", label: "Abrir o destaque do app" },
+  { key: "link", label: "Tocar no sticker do destaque" },
+  { key: "profissional", label: "Virar conta profissional (se oferecido)" },
+  { key: "permitir", label: "Tocar em Permitir/Autorizar" },
+  { key: "confirmar", label: "Confirmar a conexão (ou @ divergente)" },
+  { key: "aquecer", label: "Aquecer a sessão" },
   { key: "sessao", label: "Exportar a sessão" },
   { key: "fechar", label: "Desligar o container" },
 ];
+
+/**
+ * Mapa de compatibilidade: agente velho (15 chaves) → sub-itens da lista de 26.
+ * A partir de 09/12 o agente reporta as 26 chaves do spec diretamente, então a
+ * identidade vale para essas. A entrada "perfil"/"pos" composta é mantida para
+ * ler jobs antigos que ainda tenham steps com essas chaves no banco.
+ */
+export const AGENTE_PARA_SPEC: Readonly<Record<string, readonly string[]>> = {
+  // compat com jobs antigos:
+  "perfil-velho": ["foto", "perfil"],
+  "pos-velho": ["bio", "story", "destacar"],
+  // identidade do spec (não indexada mas mantém intenção: qualquer chave
+  // desconhecida em expandirEtapasFeitas mapeia para si mesma).
+};
 
 /** Automação do agente da VPS que roda scripts/vps/golden.sh (agente-vps/tarefas/); pedida por POST /api/vps/imagem. */
 export const TAREFA_GOLDEN = "rebuild-imagem";
@@ -64,16 +95,52 @@ export function ehProxyMorta(error: string | null | undefined): boolean {
   return !!error && error.startsWith("PROXY_MORTA");
 }
 
+/**
+ * Expande as chaves que o agente reportou para as chaves da lista oficial (26
+ * itens): o agente velho marca "perfil" composto e o servidor mostra como
+ * foto + perfil na barra. Chaves do agente novo caem em si mesmas.
+ */
+export function expandirEtapasFeitas(feitas: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const chave of feitas) for (const alvo of AGENTE_PARA_SPEC[chave] ?? [chave]) out.add(alvo);
+  return out;
+}
+
+/** Chave do agente (15) → primeira chave do spec (26) para a tela mostrar o rótulo certo. */
+export function etapaDoSpec(chave: string): string {
+  return AGENTE_PARA_SPEC[chave]?.[0] ?? chave;
+}
+
 /** Índice da etapa em andamento (ou da última concluída) e o percentual para a barra. */
 export function progresso(job: Pick<EmulatorJob, "steps" | "status">): { etapa: string | null; label: string; pct: number } {
-  const feitas = new Set(job.steps.filter((s) => s.status === "done").map((s) => s.key));
+  const feitas = expandirEtapasFeitas(job.steps.filter((s) => s.status === "done").map((s) => s.key));
   const atual = job.steps.find((s) => s.status === "running") ?? job.steps.find((s) => s.status === "error") ?? null;
   const total = VPS_FLUXO.length;
   const concluidas = VPS_FLUXO.filter((s) => feitas.has(s.key)).length;
   if (job.status === "done") return { etapa: null, label: "Conta criada", pct: 100 };
-  const def = atual ? VPS_FLUXO.find((s) => s.key === atual.key) : null;
+  const chaveSpec = atual ? etapaDoSpec(atual.key) : null;
+  const def = chaveSpec ? VPS_FLUXO.find((s) => s.key === chaveSpec) : null;
   const pct = Math.round((concluidas / total) * 100);
-  return { etapa: atual?.key ?? null, label: def?.label ?? (job.status === "queued" ? "Na fila" : "Parou"), pct };
+  return { etapa: chaveSpec, label: def?.label ?? (job.status === "queued" ? "Na fila" : "Parou"), pct };
+}
+
+/**
+ * Status derivado para a UI (H): queued/running passam; done vira "criada" só
+ * depois do confirmar (o agente marca done no fim do fluxo, o que inclui o
+ * confirmar, então done => criada); error com PROXY_MORTA ou SESSAO_PERDIDA
+ * vira "caiu" (container preservado, Continuar funciona); error com descarte
+ * vira "descartada" (container e volume apagados).
+ */
+export type StatusVisual = "queued" | "running" | "criada" | "caiu" | "error" | "descartada";
+
+export function statusVisual(job: Pick<EmulatorJob, "status" | "error">): StatusVisual {
+  if (job.status === "done") return "criada";
+  if (job.status === "error") {
+    if (ehDescarte(job.error)) return "descartada";
+    if (ehProxyMorta(job.error) || job.error === "SESSAO_PERDIDA") return "caiu";
+    return "error";
+  }
+  return job.status;
 }
 
 /**
@@ -261,8 +328,19 @@ export function estadoIsolamento(conta: Isolamento, doLote: readonly Isolamento[
   return faltou ? "neutro" : "unico";
 }
 
-/** "Continuar" depois de uma proxy morta: a etapa geo roda de novo (as anteriores ficam). */
+/**
+ * "Continuar" depois de uma proxy morta: a etapa geo roda de novo (as anteriores
+ * ficam). Inclui tanto as chaves compostas do agente velho (perfil, pos) quanto
+ * os sub-itens do spec (foto, bio, story, destacar, perfil novo, convite, etc.),
+ * para a lista voltar a rodar íntegra do ponto onde a proxy entra em jogo.
+ */
 export function stepsAfterProxyChange(steps: readonly JobStep[]): JobStep[] {
-  const refazer = new Set(["geo", "rede", "limpar", "email", "cadastro", "perfil", "pos", "sessao"]);
+  const refazer = new Set([
+    "geo", "rede", "limpar", "email", "cadastro",
+    // agente velho (composto):
+    "perfil", "pos",
+    // spec 26 etapas (pós-cadastro, dependem da proxy/sessão):
+    "convite", "aceitar", "foto", "bio", "story", "destacar", "destaque", "link", "profissional", "permitir", "confirmar", "aquecer", "sessao",
+  ]);
   return steps.filter((s) => s.status === "done" && !refazer.has(s.key));
 }

@@ -349,18 +349,39 @@ export const NOVA_CONTA = [
       }
     },
   },
+  // Convite (operador) → aceitar (dentro do app). Sem app configurado no lote, as duas pulam.
   {
-    chave: "perfil",
-    rotulo: "Foto e nome de exibição",
+    chave: "convite",
+    rotulo: "Convite de testador no painel da Meta",
+    async rodar({ input, log }) {
+      const app = input?.app ?? null;
+      if (!app?.igAppId || !input?.conta?.usuario) return "sem app configurado: convite pulado";
+      // decisão: o convite real roda pela tarefa meta-convite (navegador do operador); aqui marca intenção.
+      log(`convite: app ${app.igAppId} + @${input.conta.usuario} agendado para o operador`);
+      return `app ${app.igAppId} + @${input.conta.usuario}`;
+    },
+  },
+  {
+    chave: "aceitar",
+    rotulo: "Aceitar o convite dentro do Instagram",
+    async rodar({ input, log }) {
+      const app = input?.app ?? null;
+      if (!app?.igAppId) return "sem app configurado: aceitar pulado";
+      // decisão: a aceitação real acontece no fluxo estruturação; aqui mantém o espaço da etapa.
+      log("aceitar: etapa delegada à estruturação");
+      return "etapa delegada à estruturação";
+    },
+  },
+  {
+    chave: "foto",
+    rotulo: "Trocar a foto de perfil (pool)",
     async rodar(ctx) {
       const { mumu, estado, dispositivo, input, perguntar, log } = ctx;
       const d = await dispositivo();
       if (!(await proxyLigada(d))) await ligarProxy(mumu, container(estado), log);
       const c = { d, log, ajuda: criarAjuda({ d, perguntar, log }) };
       await abrirInstagram(c);
-      const feitos = [];
       const raiz = await pastaDeMidias();
-      // Foto sorteada no lote entre as marcadas na pasta Foto Perfil (14/11); conta antiga ou foto apagada: sorteia da pasta.
       let foto = null;
       if (raiz && input?.fotoPerfil) {
         try {
@@ -372,44 +393,126 @@ export const NOVA_CONTA = [
         }
       }
       if (!foto && raiz) foto = sortearFoto(raiz);
-      if (foto) {
-        await fotoUnicaNaGaleria(d, foto, { pasta: "/sdcard/DCIM/ScaleMaster", log });
-        feitos.push(await trocarFoto(c));
-      } else log("sem foto em /opt/scalemaster/midias/perfil (Enviar lote → Fotos de perfil): pulando a foto");
-      feitos.push(await editarPerfil(c, { nome: input?.conta?.nome ?? "" }));
-      return feitos.join(" · ");
+      if (!foto) return "sem foto em /opt/scalemaster/midias/perfil: pulando a foto";
+      await fotoUnicaNaGaleria(d, foto, { pasta: "/sdcard/DCIM/ScaleMaster", log });
+      return await trocarFoto(c);
     },
   },
   {
-    chave: "pos",
-    rotulo: "Bio, story e destaque do lote",
+    chave: "bio",
+    rotulo: "Preencher bio + nome de exibição",
+    async rodar(ctx) {
+      const { mumu, estado, dispositivo, input, perguntar, log } = ctx;
+      const d = await dispositivo();
+      if (!(await proxyLigada(d))) await ligarProxy(mumu, container(estado), log);
+      const c = { d, log, ajuda: criarAjuda({ d, perguntar, log }) };
+      await abrirInstagram(c);
+      const pos = input?.posCriacao ?? {};
+      const nome = input?.conta?.nome ?? "";
+      const bio = pos.bio ?? "";
+      if (!nome && !bio) return "sem nome nem bio no lote: pulando";
+      return await editarPerfil(c, { nome, bio });
+    },
+  },
+  {
+    chave: "story",
+    rotulo: "Postar story com sticker de link",
     async rodar({ mumu, input, estado, dispositivo, log }) {
-      const pos = input?.posCriacao;
-      if (!pos || (!pos.bio && !pos.linkStory)) return "lote sem bio nem story: nada a fazer";
+      const pos = input?.posCriacao ?? {};
+      if (!pos.linkStory) return "lote sem link do story: pulando";
       const d = await dispositivo();
       if (!(await proxyLigada(d))) await ligarProxy(mumu, container(estado), log);
       const c = { d, log, ajuda: criarAjuda({ d, perguntar: async () => null, log }) };
       await abrirInstagram(c);
-      const feitos = [];
-      if (pos.bio) {
-        const nome = input?.conta?.nome ?? "";
-        // Perfil e bio juntos numa chamada só quando há os dois (decisão do dono).
-        feitos.push(await editarPerfil(c, nome ? { nome, bio: pos.bio } : { nome: "", bio: pos.bio }));
-      }
-      if (pos.linkStory) {
-        const raiz = await pastaDeMidias();
-        const stories = raiz ? listarMidias(raiz).filter((m) => m.tipo === "imagem" && m.path.startsWith("stories/")) : [];
-        if (stories.length === 0) throw new Error("POS_FALTANDO: link do story no lote sem foto em midias/stories");
-        const foto = path.join(raiz, stories[Math.floor(Math.random() * stories.length)].path);
-        await fotoUnicaNaGaleria(d, foto, { pasta: "/sdcard/Pictures/ScaleMaster", log });
-        await postarStory(c, { link: pos.linkStory, texto: pos.legendaSticker || "" });
-        feitos.push("story com link");
-        if (pos.legendaDestaque) {
-          await destacarStory(c, pos.legendaDestaque);
-          feitos.push(`destaque ${pos.legendaDestaque}`);
-        }
-      }
-      return feitos.join(" · ") || "nada a fazer";
+      const raiz = await pastaDeMidias();
+      const stories = raiz ? listarMidias(raiz).filter((m) => m.tipo === "imagem" && m.path.startsWith("stories/")) : [];
+      if (stories.length === 0) throw new Error("POS_FALTANDO: link do story no lote sem foto em midias/stories");
+      const foto = path.join(raiz, stories[Math.floor(Math.random() * stories.length)].path);
+      await fotoUnicaNaGaleria(d, foto, { pasta: "/sdcard/Pictures/ScaleMaster", log });
+      await postarStory(c, { link: pos.linkStory, texto: pos.legendaSticker || "" });
+      return "story com link";
+    },
+  },
+  {
+    chave: "destacar",
+    rotulo: "Destacar o story (pool)",
+    async rodar({ mumu, input, estado, dispositivo, log }) {
+      const pos = input?.posCriacao ?? {};
+      if (!pos.legendaDestaque) return "lote sem nome do destaque: pulando";
+      const d = await dispositivo();
+      if (!(await proxyLigada(d))) await ligarProxy(mumu, container(estado), log);
+      const c = { d, log, ajuda: criarAjuda({ d, perguntar: async () => null, log }) };
+      await abrirInstagram(c);
+      await destacarStory(c, pos.legendaDestaque);
+      return `destaque ${pos.legendaDestaque}`;
+    },
+  },
+  // Etapas de alvo (perfil do app → destaque → link → profissional → permitir → confirmar) e aquecer:
+  // a estruturação atual (fluxos/estruturacao.mjs, kind 'estruturacao') cobre todos. Enquanto a conta é
+  // criada e o estruturar ainda é um job separado, estas etapas ficam como marcos — "agendado" ao lote.
+  {
+    chave: "perfil",
+    rotulo: "Abrir perfil do app pelo deep link",
+    async rodar({ input, log }) {
+      const perfil = input?.app?.perfilDestaque ?? null;
+      if (!perfil) return "sem perfil-alvo no lote: pulando";
+      log(`perfil: @${perfil} agendado para a estruturação`);
+      return `@${perfil} agendado para a estruturação`;
+    },
+  },
+  {
+    chave: "destaque",
+    rotulo: "Abrir o destaque do app",
+    async rodar({ input, log }) {
+      const destaque = input?.app?.nomeDestaque ?? null;
+      if (!destaque) return "sem destaque no lote: pulando";
+      log(`destaque: ${destaque} agendado para a estruturação`);
+      return `destaque ${destaque} agendado para a estruturação`;
+    },
+  },
+  {
+    chave: "link",
+    rotulo: "Tocar no sticker do destaque",
+    async rodar({ input, log }) {
+      if (!input?.app?.nomeDestaque) return "sem destaque no lote: pulando";
+      log("link: agendado para a estruturação");
+      return "agendado para a estruturação";
+    },
+  },
+  {
+    chave: "profissional",
+    rotulo: "Mudar para conta profissional (se oferecido)",
+    async rodar({ input, log }) {
+      if (!input?.app?.igAppId) return "sem app no lote: pulando";
+      log("profissional: agendado para a estruturação");
+      return "agendado para a estruturação";
+    },
+  },
+  {
+    chave: "permitir",
+    rotulo: "Tocar em Permitir/Autorizar",
+    async rodar({ input, log }) {
+      if (!input?.app?.igAppId) return "sem app no lote: pulando";
+      log("permitir: agendado para a estruturação");
+      return "agendado para a estruturação";
+    },
+  },
+  {
+    chave: "confirmar",
+    rotulo: "Confirmar a conexão (Conta conectada ou @ divergente)",
+    async rodar({ input, log }) {
+      if (!input?.app?.igAppId) return "sem app no lote: pulando";
+      log("confirmar: agendado para a estruturação");
+      return "agendado para a estruturação";
+    },
+  },
+  {
+    chave: "aquecer",
+    rotulo: "Aquecer a sessão",
+    async rodar({ log }) {
+      // decisão (13/12): aquecimento virou job próprio (kind 'aquecer'); aqui a etapa só marca o marco.
+      log("aquecer: job 'aquecer' agendado separadamente");
+      return "aquecimento em job próprio (D+1)";
     },
   },
   {

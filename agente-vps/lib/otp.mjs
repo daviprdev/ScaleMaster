@@ -179,3 +179,67 @@ export function otp(params = {}) {
 export function encerrar() {
   apagarSessao();
 }
+
+/** Máscara boba do código para o log (6+ letras/dígitos viram SU****AY). */
+export function mascararCodigo(codigo) {
+  const c = String(codigo ?? "");
+  if (c.length <= 4) return c ? "***" : "";
+  return `${c.slice(0, 2)}${"*".repeat(Math.max(1, c.length - 4))}${c.slice(-2)}`;
+}
+
+/**
+ * Tarefa `meta_convite`: pelo navegador do operador (perfil persistente próprio
+ * do OTP), abre o painel da Meta (developers.facebook.com), vai no app `appId`,
+ * procura o cartão de testadores e adiciona o `@` da conta como testador; tira
+ * um screenshot da página de confirmação. Timeout 120 s. Devolve
+ * { resultado: string, print: string | null }. Falha com `OTP_LAYOUT` quando a
+ * página não é a esperada (operador deslogou, mudou layout) — o chamador para
+ * o job e pede ajuda ao dono. Sem Playwright = SEM_NAVEGADOR (fallback: o card
+ * pede o convite manual).
+ * @param {{ appId: string, usuario: string, timeoutMs?: number, log?: (m: string) => void }} params
+ */
+export function convidarTestador(params = {}) {
+  const log = params.log ?? (() => {});
+  const appId = String(params.appId ?? "");
+  const usuario = String(params.usuario ?? "").replace(/^@/, "");
+  const timeoutMs = params.timeoutMs ?? 120_000;
+  if (!chromium) {
+    log("meta_convite: Playwright não instalado — pede manual");
+    throw new Error("SEM_NAVEGADOR");
+  }
+  return comMutex(() =>
+    comNavegador({ log }, async (contexto) => {
+      const pagina = contexto.pages()[0] ?? (await contexto.newPage());
+      const url = `https://developers.facebook.com/apps/${encodeURIComponent(appId)}/roles/roles/`;
+      log(`meta_convite: abrindo ${url}`);
+      try {
+        await pagina.goto(url, { waitUntil: "domcontentloaded", timeout: Math.min(30_000, timeoutMs) });
+      } catch (e) {
+        throw new Error(`OTP_LAYOUT: Meta recusou a página (${String(e?.message ?? e).slice(0, 80)})`);
+      }
+      // Login do operador: se cair na tela de login do Facebook, o perfil ainda não tem sessão.
+      if (/\/login\b/i.test(pagina.url())) throw new Error("OTP_DESLOGADO: faça login no painel da Meta pelo navegador do operador");
+      // Botão "Adicionar testadores"; layout real varia (en/pt, grafia). Quem mantém a tarefa aqui, ajusta.
+      const botao = pagina.getByRole("button", { name: /adicionar testador|add testers?/i }).first();
+      if (!(await botao.isVisible({ timeout: Math.min(10_000, timeoutMs) }).catch(() => false))) {
+        throw new Error("OTP_LAYOUT: página do app não trouxe o botão de adicionar testadores");
+      }
+      await botao.click();
+      const campo = pagina.locator("input[type=text], textarea").first();
+      await campo.fill(usuario);
+      await pagina.keyboard.press("Enter");
+      await esperar(2000);
+      const confirmar = pagina.getByRole("button", { name: /enviar|send|confirm|convidar|invite/i }).first();
+      if (await confirmar.isVisible({ timeout: 5000 }).catch(() => false)) await confirmar.click();
+      await esperar(2000);
+      // Print no PASTA/prints/<timestamp>.png (sempre: o chamador grava o caminho no andamento).
+      const prints = path.join(PASTA, "prints");
+      mkdirSync(prints, { recursive: true });
+      const nome = `meta-convite-${Date.now()}.png`;
+      const arquivo = path.join(prints, nome);
+      await pagina.screenshot({ path: arquivo, fullPage: false }).catch(() => {});
+      log(`meta_convite: @${usuario} enviado no app ${appId}; print em ${arquivo}`);
+      return { resultado: `@${usuario} convidado no app ${appId}`, print: existsSync(arquivo) ? arquivo : null };
+    })
+  );
+}

@@ -5,5 +5,6 @@
  */
 import rebuildImagem from "./rebuild-imagem.mjs";
 import testeAdb from "./teste-adb.mjs";
+import metaConvite from "./meta-convite.mjs";
 
-export const TAREFAS = [testeAdb, rebuildImagem];
+export const TAREFAS = [testeAdb, rebuildImagem, metaConvite];

@@ -1,7 +1,7 @@
 import { esperar } from "../lib/processo.mjs";
 import { variarUsuario } from "../lib/usuario.mjs";
 import { INSTAGRAM } from "./apk.mjs";
-import { criarCaixa, OTP_ANTES_DE_REATIVAR_MS } from "./caixa.mjs";
+import { criarCaixa } from "./caixa.mjs";
 import { criarAjuda, resumoTela, salvarTela } from "./dono.mjs";
 import { acharId, acharTexto, preencher, temTexto, tocarNo } from "./tela.mjs";
 
@@ -353,7 +353,7 @@ async function rodarCadastro({ d, conta, perguntar, log, mail, enderecoAtual, es
           })();
           try {
             codigo = await Promise.race([
-              mail.esperarCodigo({ desde, sinal: controle.signal, ...(mail.novoEndereco ? { timeoutMs: OTP_ANTES_DE_REATIVAR_MS } : {}) }),
+              mail.esperarCodigo({ desde, sinal: controle.signal, timeoutMs: 6 * 60_000 }),
               new Promise((resolve) => controle.signal.addEventListener("abort", () => resolve(null), { once: true })),
             ]).catch((e) => {
               log(`caixa (${mail.provedor}) falhou: ${e.message}`);

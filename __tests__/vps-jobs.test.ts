@@ -46,9 +46,14 @@ const job = (extra: Partial<VpsJob>): VpsJob => ({
 });
 
 describe("Contas VPS: etapas", () => {
-  it("as chaves do servidor batem com as do agente, na mesma ordem", () => {
+  it("as 26 chaves do spec, na ordem, batem com o agente", () => {
+    expect(VPS_FLUXO_KEYS).toEqual([
+      "copiar", "ids", "fingerprint", "geo", "nome", "abrir", "instagram", "rede",
+      "limpar", "email", "cadastro", "convite", "aceitar", "foto", "bio", "story",
+      "destacar", "perfil", "destaque", "link", "profissional", "permitir", "confirmar",
+      "aquecer", "sessao", "fechar",
+    ]);
     expect(NOVA_CONTA.map((e: { chave: string }) => e.chave)).toEqual([...VPS_FLUXO_KEYS]);
-    expect(VPS_FLUXO_KEYS).toEqual(["copiar", "ids", "fingerprint", "geo", "nome", "abrir", "instagram", "rede", "limpar", "email", "cadastro", "perfil", "pos", "sessao", "fechar"]);
     expect(new Set(VPS_FLUXO_KEYS).size).toBe(VPS_FLUXO.length);
   });
 
@@ -64,8 +69,9 @@ describe("Contas VPS: etapas", () => {
     expect(ehProxyMorta("PROXY_MORTA: a proxy sai por US, a conta é BR")).toBe(true);
   });
 
-  it("o agente tem a automação do Rebuild imagem", () => {
+  it("o agente tem a automação do Rebuild imagem e do convite Meta", () => {
     expect(TAREFAS.some((t: { nome: string; semInstancia?: boolean }) => t.nome === TAREFA_GOLDEN && t.semInstancia)).toBe(true);
+    expect(TAREFAS.some((t: { nome: string; semInstancia?: boolean }) => t.nome === "meta-convite" && t.semInstancia)).toBe(true);
   });
 
   it("progresso: etapa em andamento e percentual das concluídas", () => {
@@ -85,7 +91,7 @@ describe("Contas VPS: etapas", () => {
     expect(progresso(job({ status: "queued" })).label).toBe("Na fila");
   });
 
-  it("proxy nova refaz da validação em diante", () => {
+  it("proxy nova refaz tudo a partir do geo (as pré-rede ficam)", () => {
     const steps = VPS_FLUXO_KEYS.slice(0, 11).map((key) => ({ key, status: "done" as const, message: null }));
     expect(stepsAfterProxyChange(steps).map((s) => s.key)).toEqual(["copiar", "ids", "fingerprint", "nome", "abrir", "instagram"]);
   });
