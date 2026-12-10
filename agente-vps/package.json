@@ -1,0 +1,9 @@
+{
+  "name": "scalemaster-agente-vps",
+  "private": true,
+  "type": "module",
+  "description": "Agente das contas (redroid) em srv2155190. Única dependência: Playwright do OTP e do convite da Meta (lib/otp.mjs).",
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
+}
