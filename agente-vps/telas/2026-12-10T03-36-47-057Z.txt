@@ -1,9 +1,0 @@
-estruturar: DESTAQUE_POR_PREFIXO_FALHOU
-
-Viagem @120,700 undefined com.instagram.android:id/highlight_title
-Fotos @320,700 undefined com.instagram.android:id/highlight_title
-host @300,120 undefined com.instagram.android:id/action_bar_title
-10 @600,350 undefined com.instagram.android:id/row_profile_header_textview_followers_count
-seguidores @600,390 undefined com.instagram.android:id/row_profile_header_textview_followers_title
-1 @400,350 undefined com.instagram.android:id/row_profile_header_textview_post_count
-publicações @400,390 undefined com.instagram.android:id/row_profile_header_textview_post_title

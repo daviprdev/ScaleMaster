@@ -1,4 +1,0 @@
-estruturar: não apareceu o destaque "AQUI 🔗" na faixa
-
-Viagem @120,700 undefined com.instagram.android:id/highlight_title
-Fotos @320,700 undefined com.instagram.android:id/highlight_title

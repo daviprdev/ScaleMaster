@@ -55,3 +55,6 @@ cf-secrets*.json
 agente-adspower/config.json
 agente-adspower/sessoes/
 logs/
+
+# Dumps de tela do agente (fluxos/dono.mjs salvarTela) — gerados em produção e nos testes
+agente-vps/telas/

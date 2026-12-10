@@ -1,4 +1,0 @@
-estruturar: DESTAQUE_POR_PREFIXO_FALHOU
-
-Viagem @120,700 undefined com.instagram.android:id/highlight_title
-Fotos @320,700 undefined com.instagram.android:id/highlight_title
