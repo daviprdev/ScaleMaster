@@ -31,24 +31,46 @@ export async function removerContaVps(admin: SupabaseClient, conta: ContaParaRem
     const container = (device?.container as string | undefined) ?? conta.input.device.container;
     const index = Number(/^ig-(\d+)$/.exec(container)?.[1] ?? conta.input.device.index);
     const criada = parseCriada((device as { docker_created?: unknown } | null)?.docker_created);
-    const { error: cmdErr } = await admin.from("emulator_commands").insert({
-      user_id: conta.userId,
-      agent_id: conta.agentId,
-      instance_index: index,
-      action: "delete",
-      // conta = id da conta: o agente apaga o container que tem a label dela (e a sessão <id>.tgz), mesmo com o Created do banco defasado.
-      params: { nome: nome ?? container, ...(criada ? { criada } : {}), container, volume: conta.input.device.volume, conta: conta.id },
-    });
-    if (cmdErr) return { erro: cmdErr.message, status: 500 };
-    // decisão (09/12, item C): a linha de vps_devices FICA até o comando delete voltar como `done`
-    // no sync do agente (syncDeletes apaga depois). Antes apagava aqui e, se o agente estivesse
-    // fora/lento, o container virava órfão sem linha nem job — causa dos 100 containers em srv2155190.
-    // Marcamos `status='removendo'` para a aba e para a tela do Estruturar entenderem o estado.
-    await admin.from("vps_devices").update({ status: "removendo" }).eq("job_id", conta.id).eq("user_id", conta.userId);
-  } else {
-    // Conta sem a etapa `copiar` done (nunca virou container): a linha é artefato antigo e some aqui mesmo.
-    await admin.from("vps_devices").delete().eq("job_id", conta.id).eq("user_id", conta.userId);
+    // Idempotente: delete desta conta ainda na fila/rodando no agente = não manda outro (apagarConectadas roda a cada sync).
+    const { data: pendente } = await admin
+      .from("emulator_commands")
+      .select("id")
+      .eq("agent_id", conta.agentId)
+      .eq("action", "delete")
+      .eq("instance_index", index)
+      .in("status", ["queued", "running"])
+      .limit(1);
+    if (!pendente?.length) {
+      const { error: cmdErr } = await admin.from("emulator_commands").insert({
+        user_id: conta.userId,
+        agent_id: conta.agentId,
+        instance_index: index,
+        action: "delete",
+        // conta = id da conta: o agente apaga o container que tem a label dela (e a sessão <id>.tgz), mesmo com o Created do banco defasado.
+        params: { nome: nome ?? container, ...(criada ? { criada } : {}), container, volume: conta.input.device.volume, conta: conta.id },
+      });
+      if (cmdErr) return { erro: cmdErr.message, status: 500 };
+    }
+    // decisão (10/12, item F): job e vps_devices FICAM até o delete do agente voltar `done`. vps_devices.job_id é
+    // ON DELETE CASCADE, então apagar o job aqui levaria a linha junto (o fix de 09/12 não segurava nada). Quem apaga
+    // é syncDeletes (lib/emulador/sync-jobs.ts), que só recebe comandos done: delete com erro/expirado = as duas linhas ficam.
+    const { error: devErr } = await admin.from("vps_devices").update({ status: "removendo" }).eq("job_id", conta.id).eq("user_id", conta.userId);
+    if (devErr) return { erro: devErr.message, status: 500 };
+    // Job na fila não pode ser pego pelo agente enquanto o container sai; syncDeletes só apaga jobs done/error.
+    const { data: preso, error: jobErr } = await admin
+      .from("emulator_jobs")
+      .update({ status: "error", error: "REMOVENDO" })
+      .eq("id", conta.id)
+      .eq("user_id", conta.userId)
+      .eq("status", "queued")
+      .select("id");
+    if (jobErr) return { erro: jobErr.message, status: 500 };
+    if (preso?.length) return { ok: true };
+    const { data: existe } = await admin.from("emulator_jobs").select("id, status").eq("id", conta.id).eq("user_id", conta.userId).maybeSingle();
+    if (!existe || existe.status === "running") return { erro: "Conta não encontrada ou rodando agora.", status: 409 };
+    return { ok: true };
   }
+  // Conta sem a etapa `copiar` done (nunca virou container): nada na VPS; job e device (CASCADE) saem aqui mesmo.
   const { data, error } = await admin.from("emulator_jobs").delete().eq("id", conta.id).eq("user_id", conta.userId).neq("status", "running").select("id");
   if (error) return { erro: error.message, status: 500 };
   if (!data?.length) return { erro: "Conta não encontrada ou rodando agora.", status: 409 };

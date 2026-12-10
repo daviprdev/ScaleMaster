@@ -75,7 +75,7 @@ export interface VpsAgent {
   createdAt: string;
 }
 
-export type VpsDeviceStatus = "criado" | "proxy-ok" | "proxy-morta" | "ativo" | "descartada";
+export type VpsDeviceStatus = "criado" | "proxy-ok" | "proxy-morta" | "ativo" | "descartada" | "removendo";
 
 /** Identidade imutável de uma conta/container (vps_devices). */
 export interface VpsDevice {

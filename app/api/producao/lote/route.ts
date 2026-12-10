@@ -4,13 +4,12 @@ import { createClient } from "@/lib/supabase/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { encrypt } from "@/lib/encrypt";
 import { isMissingSchemaError } from "@/lib/queue-insights/load";
-import { parseInstances } from "@/lib/emulador/payload";
 import { parseLinhaPortal, parseProxies, type ProxyLida } from "@/lib/vps/input";
-import { diagnosticar, entraNoLote, testarProxies, type ResultadoProxy } from "@/lib/vps/testar-proxy";
-import { chaveProxy, decidirRam, parseCapacidade, proxiesEmUso } from "@/lib/vps/jobs";
-import { proxyChaveDe, redeDe } from "@/lib/vps/load";
+import { diagnosticar, testarProxies } from "@/lib/vps/testar-proxy";
+import { chaveProxy, decidirRam, parseCapacidade } from "@/lib/vps/jobs";
 import { ramDoAgente } from "@/lib/vps/ram";
-import { colisaoDeIdentidade, novoDevice, proximaRede, proximosIndices } from "@/lib/vps/device";
+import { proximaRede, proximosIndices } from "@/lib/vps/device";
+import { ErroDeLote, carregarEstadoVps, conferirProxiesEmUso, escolherProxies, gerarDeviceIsolado, gravarContaComDevice, registrarIpsUsados, unirEmUso, type ProblemaProxy } from "@/lib/vps/criar-lote";
 import { gerarPessoa } from "@/lib/vps/pessoa";
 import { APP_AUSENTE, resolverIgAppId } from "@/lib/vps/estruturacao";
 import type { VpsContaInput } from "@/lib/vps/types";
@@ -22,7 +21,7 @@ const SQL_FALTA = "Falta aplicar o SQL supabase/vps_contas.sql no Supabase.";
 const SQL_PRODUCAO = "Falta aplicar o SQL supabase/producao.sql no Supabase.";
 
 /**
- * POST — lote da aba Produção: modelo (pools) + app Meta + Códigos OTP + Proxies.
+ * POST — rota ÚNICA de lote da aba Produção (09/12): modelo (pools) + app Meta + Códigos OTP + Proxies.
  * Cria as contas em TODAS as VPSs conectadas do usuário (a fila é a mesma da aba
  * Contas VPS), uma proxy e um device por conta. Fotos saem da pool do modelo com
  * rodízio; textos vêm da prévia validada; link/perfil/destaque do app.
@@ -134,98 +133,97 @@ export async function POST(req: NextRequest) {
     if (decisao.bloqueio) return NextResponse.json({ error: decisao.bloqueio }, { status: 409 });
   }
 
-  // Teste de vida das proxies (mesma rotina da aba Contas VPS).
-  const resultados = await testarProxies(proxies.map((p) => p.url));
-  const emUso = new Map<string, string>();
-  const { data: existentes } = await admin.from("emulator_jobs").select("id, status, label, input_enc").in("agent_id", vps.map((a) => a.id));
-  for (const j of ((existentes ?? []) as Array<{ status: string; label: string | null; input_enc: string }>)) {
-    if (j.status === "done" || j.status === "error") continue; // descartadas liberam
-    const chave = proxyChaveDe(j.input_enc);
-    if (chave && !emUso.has(chave)) emUso.set(chave, j.label ?? "");
-  }
-  for (const p of proxies) {
-    const dono = emUso.get(chaveProxy(p));
-    if (dono) return NextResponse.json({ error: `A proxy ${p.host}:${p.porta} já está em uso pela conta @${dono}.` }, { status: 409 });
-  }
-  const problemas: Array<{ linha: number; hostPorta: string; estado: string; motivo: string }> = [];
-  const vivas: ProxyLida[] = [];
-  const testeDe = new Map<string, ResultadoProxy>();
-  proxies.forEach((p, i) => {
-    const r = resultados[i];
-    testeDe.set(p.url, r);
-    if (entraNoLote(r.estado)) vivas.push(p);
-    else problemas.push({ linha: i + 1, hostPorta: `${p.host}:${p.porta}`, estado: r.estado, motivo: r.motivo });
-  });
-  if (vivas.length === 0) {
-    const diagnostico = await diagnosticar(resultados, proxies[0], "").catch(() => null);
-    return NextResponse.json({ error: `Nenhuma proxy passou no teste.${diagnostico ? ` ${diagnostico}` : ""}`, problemas }, { status: 409 });
-  }
-  if (vivas.length < otpsValidas.length) {
-    return NextResponse.json({ error: `Só ${vivas.length} de ${otpsValidas.length} proxies passaram no teste: nada foi enviado.`, problemas }, { status: 409 });
-  }
-
-  // Quantidade final = menor entre OTPs e proxies vivas (iguais por validação).
-  const quantidade = Math.min(vivas.length, otpsValidas.length);
-
-  // Redes e identidades: um /24 novo para o lote, colisão aborta (mesma regra da aba Contas VPS).
-  const redesExistentes = ((existentes ?? []) as Array<{ input_enc: string }>)
-    .map((j) => redeDe(j.input_enc)?.rede ?? 0)
-    .filter((r) => r !== 0);
-  let redeDoLote: number;
+  // 09/12 (item A): regras do lote vêm de lib/vps/criar-lote.ts (as mesmas da rota de compatibilidade
+  // /api/vps/contas). Estado lido de cada VPS; uso de proxy, redes e identidades valem entre todas.
+  let problemas: ProblemaProxy[] = [];
   try {
-    redeDoLote = proximaRede(redesExistentes);
+    const estados = await Promise.all(vps.map((a) => carregarEstadoVps(admin, { userId: user.id, agentId: a.id, instances: a.instances })));
+    const uso = unirEmUso(estados);
+    const identidades = estados.flatMap((e) => e.identidades);
+
+    // Teste de vida + em uso + proxy_ip_uso (7 dias) + IP repetido no batch.
+    const resultados = await testarProxies(proxies.map((p) => p.url));
+    const escolha = await escolherProxies(admin, { candidatas: proxies, resultados, emUso: uso.emUso, quantidade: otpsValidas.length });
+    problemas = escolha.problemas;
+    if (escolha.escolhidas.length === 0) {
+      const diagnostico = await diagnosticar(resultados, proxies[0], "").catch(() => null);
+      return NextResponse.json({ error: `Nenhuma proxy passou no teste.${diagnostico ? ` ${diagnostico}` : ""}`, problemas }, { status: 409 });
+    }
+    if (escolha.escolhidas.length < otpsValidas.length) {
+      return NextResponse.json({ error: `Só ${escolha.escolhidas.length} de ${otpsValidas.length} proxies passaram: nada foi enviado.`, problemas }, { status: 409 });
+    }
+    const vivas = escolha.escolhidas.map((e) => e.p);
+    const quantidade = otpsValidas.length;
+    const avisos = conferirProxiesEmUso(vivas, uso);
+
+    // Um /24 novo para o lote, acima das redes de todas as VPSs.
+    const redeDoLote = proximaRede(estados.flatMap((e) => e.redes.map((r) => r.rede)));
+
+    // @ não repete nenhum já gravado pelo usuário nem outro do lote.
+    const { data: labels } = await admin.from("emulator_jobs").select("label").eq("user_id", user.id);
+    const usados = new Set(((labels ?? []) as Array<{ label: string | null }>).map((l) => l.label ?? "").filter(Boolean));
+
+    // Reparte em rodízio entre as VPSs; o índice sai acima de tudo o que aquela VPS já tem e fica reservado.
+    const plano = vivas.map((proxy, i) => {
+      const k = i % vps.length;
+      const estado = estados[k];
+      const [index] = proximosIndices(estado.ocupados, 1);
+      estado.ocupados.push(index);
+      const device = gerarDeviceIsolado({ perfil: "aleatorio", pais: proxy.pais ?? "BR", index, rede: redeDoLote, paresEmUso: estado.paresEmUso, identidades });
+      return { agente: vps[k], proxy, device };
+    });
+
+    const loteId = randomUUID();
+    const now = new Date().toISOString();
+    const criados: string[] = [];
+    for (let i = 0; i < quantidade; i++) {
+      const { agente, proxy, device } = plano[i];
+      const cap = parseCapacidade(agente.capacidade);
+      const otp = otpsValidas[i];
+      const pessoa = gerarPessoa({ usados });
+      const input: VpsContaInput = {
+        proxy: proxy.url,
+        pais: device.pais,
+        versaoIg: cap.versoesIg[0] ?? "",
+        perfil: "aleatorio",
+        provedorEmail: "portal",
+        portalLink: otp.link,
+        portalCodigo: otp.codigo,
+        conta: { email: otp.link, senha: pessoa.senha, nome: pessoa.nome, usuario: pessoa.usuario, nascimento: pessoa.nascimento },
+        imap: { host: otp.link, porta: 443, usuario: otp.link, senha: otp.codigo },
+        device,
+        fotoPerfil: fotosPerfil[i % fotosPerfil.length],
+        posCriacao: { bio, legendaSticker, legendaDestaque, linkStory },
+        app: appDoLote,
+      };
+      // Job + vps_devices juntos: falha no device apaga o job e ele não entra na contagem.
+      const gravado = await gravarContaComDevice(admin, {
+        userId: user.id,
+        device,
+        job: {
+          user_id: user.id,
+          agent_id: agente.id,
+          kind: "nova-conta",
+          label: pessoa.usuario,
+          template_index: 0,
+          lote_id: loteId,
+          versao_ig: input.versaoIg,
+          input_enc: encrypt(JSON.stringify(input)),
+          created_at: now,
+        },
+      });
+      if ("erro" in gravado) {
+        await registrarIpsUsados(admin, { userId: user.id, proxies: vivas.slice(0, criados.length), testeDe: escolha.testeDe, agora: now });
+        return NextResponse.json({ error: gravado.schema ? SQL_FALTA : gravado.erro, loteId, enviadas: criados.length, criados, problemas }, { status: gravado.schema ? 503 : 500 });
+      }
+      criados.push(gravado.id);
+    }
+
+    await registrarIpsUsados(admin, { userId: user.id, proxies: vivas, testeDe: escolha.testeDe, agora: now });
+    return NextResponse.json({ loteId, enviadas: criados.length, criados, problemas, avisos });
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 409 });
+    if (e instanceof ErroDeLote) return NextResponse.json({ error: e.message, problemas, ...e.extra }, { status: e.status });
+    if (e instanceof Error && /rede \/24/.test(e.message)) return NextResponse.json({ error: e.message }, { status: 409 });
+    throw e;
   }
-
-  const loteId = randomUUID();
-  const now = new Date().toISOString();
-  const criados: string[] = [];
-  // Reparte as contas entre as VPSs em rodízio pela quantidade (1 conta por vez cada VPS pega).
-  let vpsIdx = 0;
-  for (let i = 0; i < quantidade; i++) {
-    const agente = vps[vpsIdx % vps.length];
-    vpsIdx += 1;
-    const cap = parseCapacidade(agente.capacidade);
-    const ocupados: number[] = parseInstances(agente.instances).map((inst) => inst.index);
-    const indices = proximosIndices(ocupados, 1);
-    const proxy = vivas[i];
-    const otp = otpsValidas[i];
-    const pessoa = gerarPessoa({ usados: new Set() });
-    const device = novoDevice("aleatorio", proxy.pais ?? "BR", indices[0], redeDoLote);
-    const input: VpsContaInput = {
-      proxy: proxy.url,
-      pais: device.pais,
-      versaoIg: cap.versoesIg[0] ?? "",
-      perfil: "aleatorio",
-      provedorEmail: "portal",
-      portalLink: otp.link,
-      portalCodigo: otp.codigo,
-      conta: { email: otp.link, senha: pessoa.senha, nome: pessoa.nome, usuario: pessoa.usuario, nascimento: pessoa.nascimento },
-      imap: { host: otp.link, porta: 443, usuario: otp.link, senha: otp.codigo },
-      device,
-      fotoPerfil: fotosPerfil[i % fotosPerfil.length],
-      posCriacao: { bio, legendaSticker, legendaDestaque, linkStory },
-      app: appDoLote,
-    };
-    const { data: job, error } = await admin
-      .from("emulator_jobs")
-      .insert({
-        user_id: user.id,
-        agent_id: agente.id,
-        kind: "nova-conta",
-        label: pessoa.usuario,
-        template_index: 0,
-        lote_id: loteId,
-        versao_ig: input.versaoIg,
-        input_enc: encrypt(JSON.stringify(input)),
-        created_at: now,
-      })
-      .select("id")
-      .single();
-    if (error) return NextResponse.json({ error: error.message, criados }, { status: 500 });
-    criados.push(job!.id);
-  }
-
-  return NextResponse.json({ loteId, enviadas: criados.length, criados, problemas });
 }

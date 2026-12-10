@@ -745,7 +745,7 @@ async function irParaEscolha(ctx) {
 }
 
 /** Página aberta no navegador; se o story/navegador fechou, reabre pelo destaque do alvo. */
-async function garantirPagina(ctx, alvo) {
+export async function garantirPagina(ctx, alvo) {
   const nos = await ctx.d.tela().catch(() => []);
   if (paginaAberta(nos)) return;
   if (!alvo) throw new Error("a página do link fechou e a etapa veio sem o alvo para reabrir");

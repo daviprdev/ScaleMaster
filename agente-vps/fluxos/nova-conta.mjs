@@ -16,12 +16,67 @@ import { conferirCaixa, criarCaixa, provedorDe } from "./caixa.mjs";
 import { criarAjuda } from "./dono.mjs";
 import { ESTRUTURACAO } from "./estruturacao.mjs";
 import { abrirInstagram, editarPerfil, pararInstagram, postarStory, destacarStory, proxyLigada, trocarFoto } from "./instagram.mjs";
-import { abrirDestaque as abrirDestaqueOauth, abrirPerfilAlvo, aceitarConviteDaConta, confirmar as confirmarOauth, consentir, garantirPerfilAlvo, tocarLinkDoDestaque, tornarProfissional } from "./oauth.mjs";
+import { abrirDestaque as abrirDestaqueOauth, abrirPerfilAlvo, aceitarConviteDaConta, confirmar as confirmarOauth, consentir, garantirPagina, garantirPerfilAlvo, tocarLinkDoDestaque, tornarProfissional } from "./oauth.mjs";
 import { convidarTestador } from "../lib/otp.mjs";
 
 /** Erros nomeados das 9 etapas do bloco OAuth (NOVA_CONTA, 09/12): o job para com um deles. */
 export const CONVITE_FALHOU = "CONVITE_FALHOU";
 export const ACEITE_FALHOU = "ACEITE_FALHOU";
+
+/** Etapa `aceitar` (10/12, item D): o convite da Meta demora a aparecer em manage_access. */
+export const ACEITE_TENTATIVAS = 4;
+export const ACEITE_INTERVALO_MS = 45_000;
+const CONVITE_ACEITO = /\b\d+ convites? de testador aceitos?\b/;
+
+/**
+ * Aceita o convite de testador com espera real: cada tentativa reabre
+ * accounts/manage_access (aceitarConviteDaConta abre a URL do zero). Convite
+ * ainda não visível só loga `convite ainda não apareceu (n/4)` e espera 45 s.
+ * Depois da 4ª vazia: ACEITE_FALHOU com `manterContainer` (job para, container fica).
+ * @param {any} c
+ * @param {{ conta?: any, app?: any }} [alvo]
+ * @param {{ aceitar?: (c: any, a: any) => Promise<string>, dormir?: (ms: number) => Promise<unknown>, tentativas?: number, intervaloMs?: number }} [deps]
+ * @returns {Promise<string>}
+ */
+export async function aceitarComEspera(c, { conta = null, app = null } = {}, { aceitar = aceitarConviteDaConta, dormir = esperar, tentativas = ACEITE_TENTATIVAS, intervaloMs = ACEITE_INTERVALO_MS } = {}) {
+  let ultimo = "";
+  for (let i = 1; i <= tentativas; i++) {
+    try {
+      const resumo = await aceitar(c, { conta, app });
+      if (CONVITE_ACEITO.test(String(resumo))) return i > 1 ? `${resumo} (tentativa ${i}/${tentativas})` : resumo;
+      ultimo = String(resumo);
+    } catch (e) {
+      ultimo = e.message;
+    }
+    c.log?.(`convite ainda não apareceu (${i}/${tentativas}): ${ultimo}`);
+    if (i < tentativas) await dormir(intervaloMs);
+  }
+  const erro = new Error(`${ACEITE_FALHOU}: o convite não apareceu em ${tentativas} tentativas com ${Math.round(intervaloMs / 1000)} s de intervalo (última: ${ultimo})`);
+  erro.manterContainer = true;
+  throw erro;
+}
+
+/** Texto que tornarProfissional devolve quando a conta já estava no modo profissional (oauth.mjs). */
+export const JA_ERA_PROFISSIONAL = "a conta já era profissional";
+
+/**
+ * Etapa `permitir` (10/12, item C): o `profissional` vai ao perfil e fecha a
+ * página do link; antes de procurar o Permitir, a página é reaberta pelo
+ * destaque do app (garantirPagina → tocarLinkDoDestaque). Se o `profissional`
+ * voltou "a conta já era profissional", não navega: só consente.
+ * @param {any} c
+ * @param {{ app: { link: string, nomeDestaque: string, perfilDestaque?: string }, usuario?: string, profissional?: string | null }} dados
+ * @param {{ garantir?: (c: any, alvo: any) => Promise<unknown>, consentirFn?: (c: any, usuario?: string) => Promise<string> }} [deps]
+ * @returns {Promise<string>}
+ */
+export async function permitirComPagina(c, { app, usuario, profissional = null }, { garantir = garantirPagina, consentirFn = consentir } = {}) {
+  if (String(profissional ?? "").includes(JA_ERA_PROFISSIONAL)) {
+    c.log?.("permitir: a conta já era profissional, segue sem reabrir a página");
+  } else {
+    await garantir(c, { link: app.link, destaque: app.nomeDestaque, perfil: app.perfilDestaque ?? "" });
+  }
+  return await consentirFn(c, usuario);
+}
 export { CONEXAO_OUTRA_CONTA } from "../lib/estrutura.mjs";
 
 /**
@@ -377,13 +432,9 @@ export const NOVA_CONTA = [
     async rodar(ctx) {
       const app = ctx.input?.app ?? null;
       if (!app?.igAppId) return "sem app configurado: aceitar pulado";
-      try {
-        const d = await ctx.dispositivo();
-        const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
-        return await aceitarConviteDaConta(c, { conta: ctx.input?.conta ?? null, app });
-      } catch (e) {
-        throw new Error(`${ACEITE_FALHOU}: ${e.message}`);
-      }
+      const d = await ctx.dispositivo();
+      const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+      return await aceitarComEspera(c, { conta: ctx.input?.conta ?? null, app });
     },
   },
   {
@@ -505,17 +556,22 @@ export const NOVA_CONTA = [
       if (!ctx.input?.app?.igAppId) return "sem app no lote: pulando";
       const d = await ctx.dispositivo();
       const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
-      return await tornarProfissional(c);
+      const r = await tornarProfissional(c);
+      // O `permitir` lê isto para decidir se reabre a página do link.
+      if (ctx.estado) ctx.estado.profissional = r;
+      return r;
     },
   },
   {
     chave: "permitir",
-    rotulo: "Tocar em Permitir/Autorizar",
+    rotulo: "Reabrir a página do link e tocar em Permitir/Autorizar",
     async rodar(ctx) {
-      if (!ctx.input?.app?.igAppId) return "sem app no lote: pulando";
+      const app = ctx.input?.app ?? null;
+      if (!app?.igAppId) return "sem app no lote: pulando";
       const d = await ctx.dispositivo();
       const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
-      return await consentir(c, ctx.input?.conta?.usuario);
+      // decisão: job retomado no permitir (estado sem `profissional`) reabre a página — é o caso seguro.
+      return await permitirComPagina(c, { app, usuario: ctx.input?.conta?.usuario, profissional: ctx.estado?.profissional ?? null });
     },
   },
   {
