@@ -1,5 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import { ACEITE_FALHOU, ACEITE_TENTATIVAS, JA_ERA_PROFISSIONAL, NOVA_CONTA, aceitarComEspera, permitirComPagina } from "../agente-vps/fluxos/nova-conta.mjs";
+import { paginaDeLoginMeta } from "../agente-vps/lib/otp.mjs";
+
+describe("meta-convite: tela de login da Meta vira OTP_DESLOGADO", () => {
+  it("reconhece as telas de login (inclusive a loginpage do business, 10/12)", () => {
+    expect(paginaDeLoginMeta("https://business.facebook.com/business/loginpage/?next=https%3A%2F%2Fdevelopers.facebook.com%2Fapps%2F1%2Froles%2Froles%2F")).toBe(true);
+    expect(paginaDeLoginMeta("https://www.facebook.com/login.php?next=x")).toBe(true);
+    expect(paginaDeLoginMeta("https://www.facebook.com/login/?next=x")).toBe(true);
+    expect(paginaDeLoginMeta("https://m.facebook.com/login")).toBe(true);
+  });
+
+  it("painel do app e outros domínios não são login", () => {
+    expect(paginaDeLoginMeta("https://developers.facebook.com/apps/29415721201449674/roles/roles/")).toBe(false);
+    expect(paginaDeLoginMeta("https://evil.example/login")).toBe(false);
+    expect(paginaDeLoginMeta("não é url")).toBe(false);
+  });
+});
 
 /**
  * Ordem do OAuth no NOVA_CONTA (10/12):

@@ -67,6 +67,20 @@ export function sessaoViva() {
   return lerSessao();
 }
 
+/**
+ * A URL é uma tela de login da Meta? facebook.com/login(.php), m.facebook.com/login,
+ * business.facebook.com/business/loginpage (o painel de devs manda para lá desde 12/2026).
+ * @param {string} url
+ */
+export function paginaDeLoginMeta(url) {
+  try {
+    const u = new URL(url);
+    return /(^|\.)facebook\.com$/i.test(u.hostname) && /\/login(page)?(\b|\/|\.php|$)/i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
 /** Playwright disponível nesta máquina? */
 export function disponivel() {
   return chromium !== null;
@@ -217,12 +231,25 @@ export function convidarTestador(params = {}) {
       } catch (e) {
         throw new Error(`OTP_LAYOUT: Meta recusou a página (${String(e?.message ?? e).slice(0, 80)})`);
       }
-      // Login do operador: se cair na tela de login do Facebook, o perfil ainda não tem sessão.
-      if (/\/login\b/i.test(pagina.url())) throw new Error("OTP_DESLOGADO: faça login no painel da Meta pelo navegador do operador");
+      // Print de qualquer saída (sucesso ou falha): sem ele a falha fica cega.
+      const prints = path.join(PASTA, "prints");
+      mkdirSync(prints, { recursive: true });
+      const fotografar = async (tag) => {
+        const arq = path.join(prints, `meta-convite-${tag}-${Date.now()}.png`);
+        await pagina.screenshot({ path: arq, fullPage: false }).catch(() => {});
+        return existsSync(arq) ? arq : null;
+      };
+      // Login do operador: a Meta manda para facebook.com/login… ou business.facebook.com/business/loginpage (10/12).
+      if (paginaDeLoginMeta(pagina.url())) {
+        const print = await fotografar("deslogado");
+        throw new Error(`OTP_DESLOGADO: o painel da Meta pediu login no navegador do operador (${new URL(pagina.url()).hostname}); print ${print ?? "-"}`);
+      }
       // Botão "Adicionar testadores"; layout real varia (en/pt, grafia). Quem mantém a tarefa aqui, ajusta.
+      // decisão (10/12): waitFor de verdade — isVisible({ timeout }) não espera, falhava em 1 s.
       const botao = pagina.getByRole("button", { name: /adicionar testador|add testers?/i }).first();
-      if (!(await botao.isVisible({ timeout: Math.min(10_000, timeoutMs) }).catch(() => false))) {
-        throw new Error("OTP_LAYOUT: página do app não trouxe o botão de adicionar testadores");
+      if (!(await botao.waitFor({ state: "visible", timeout: Math.min(20_000, timeoutMs) }).then(() => true, () => false))) {
+        if (paginaDeLoginMeta(pagina.url())) throw new Error(`OTP_DESLOGADO: o painel da Meta pediu login no navegador do operador; print ${(await fotografar("deslogado")) ?? "-"}`);
+        throw new Error(`OTP_LAYOUT: página do app não trouxe o botão de adicionar testadores (${pagina.url().slice(0, 120)}); print ${(await fotografar("layout")) ?? "-"}`);
       }
       await botao.click();
       const campo = pagina.locator("input[type=text], textarea").first();
@@ -232,14 +259,10 @@ export function convidarTestador(params = {}) {
       const confirmar = pagina.getByRole("button", { name: /enviar|send|confirm|convidar|invite/i }).first();
       if (await confirmar.isVisible({ timeout: 5000 }).catch(() => false)) await confirmar.click();
       await esperar(2000);
-      // Print no PASTA/prints/<timestamp>.png (sempre: o chamador grava o caminho no andamento).
-      const prints = path.join(PASTA, "prints");
-      mkdirSync(prints, { recursive: true });
-      const nome = `meta-convite-${Date.now()}.png`;
-      const arquivo = path.join(prints, nome);
-      await pagina.screenshot({ path: arquivo, fullPage: false }).catch(() => {});
-      log(`meta_convite: @${usuario} enviado no app ${appId}; print em ${arquivo}`);
-      return { resultado: `@${usuario} convidado no app ${appId}`, print: existsSync(arquivo) ? arquivo : null };
+      // Print no PASTA/prints (sempre: o chamador grava o caminho no andamento).
+      const arquivo = await fotografar("ok");
+      log(`meta_convite: @${usuario} enviado no app ${appId}; print em ${arquivo ?? "-"}`);
+      return { resultado: `@${usuario} convidado no app ${appId}`, print: arquivo };
     })
   );
 }
