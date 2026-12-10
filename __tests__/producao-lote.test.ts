@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { contagensDe, fotosLivres, previaDaPool, validarLote, type PreviaLote } from "../lib/producao/lote";
 import { resumoProducao } from "../lib/producao/painel";
-import type { Modelo, ModeloMidia } from "../lib/producao/types";
+import type { AppMeta, Modelo, ModeloMidia } from "../lib/producao/types";
 import type { VpsJob } from "../lib/vps/types";
 
 const midia = (extra: Partial<ModeloMidia> & { id: string; pool: ModeloMidia["pool"] }): ModeloMidia => ({
@@ -27,7 +27,7 @@ const PROX_OK = "1.2.3.4:8000:u1:p1\n5.6.7.8:8000:u2:p2";
 
 const previaCheia: PreviaLote = { bio: "b", linkStory: "https://x.tech/add/t", legendaSticker: "s", legendaDestaque: "d" };
 
-const appAtivo = { id: "a1", nome: "App", linkAdd: "https://x.tech/add/t", perfilDestaque: "perfil1", nomeDestaque: "D1", ativo: true, criadoEm: "" };
+const appAtivo: AppMeta = { id: "a1", nome: "App", linkAdd: "https://scalemaster.tech/add/tokentok", perfilDestaque: "perfil1", nomeDestaque: "D1", igAppId: null, modo: "dev", contasConectadas: 0, limiteTesters: 25, ativo: true, criadoEm: "" };
 
 const base = { modelo: modelo([]), app: appAtivo, codigos: OTP_OK, proxies: PROX_OK, previa: previaCheia };
 
@@ -109,7 +109,7 @@ describe("Produção: prévia e fotos", () => {
       midia({ id: "ld1", pool: "legendaDestaque", texto: "Destaque da pool" }),
     ]);
     const p = previaDaPool(m, appAtivo);
-    expect(p).toEqual({ bio: "Bio da pool", legendaSticker: "Sticker da pool", legendaDestaque: "Destaque da pool", linkStory: "https://x.tech/add/t" });
+    expect(p).toEqual({ bio: "Bio da pool", legendaSticker: "Sticker da pool", legendaDestaque: "Destaque da pool", linkStory: "https://scalemaster.tech/add/tokentok" });
   });
 
   it("fotos livres: usadas ficam fora; usada volta ao liberar", () => {

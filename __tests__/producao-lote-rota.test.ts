@@ -29,7 +29,7 @@ const CAMPOS_DEVICE = ["android_id", "serial", "mac", "model", "manufacturer", "
 function banco() {
   return fakeSupabase({
     prod_modelos: [{ id: "m1", user_id: "u1", nome: "Modelo", ativo: true }],
-    prod_apps_meta: [{ id: "a1", user_id: "u1", nome: "App", link_add: "https://x.tech/add/t", perfil_destaque: "perfil1", nome_destaque: "D1", ig_app_id: "123", ativo: true }],
+    prod_apps_meta: [{ id: "a1", user_id: "u1", nome: "App", link_add: "https://scalemaster.tech/add/tokentok", perfil_destaque: "perfil1", nome_destaque: "D1", ig_app_id: "123", modo: "dev", contas_conectadas: 0, limite_testers: 25, ativo: true }],
     prod_modelo_midias: [
       { id: "f1", user_id: "u1", modelo_id: "m1", pool: "perfil", public_url: "https://s/f1.jpg", estado: "livre" },
       { id: "f2", user_id: "u1", modelo_id: "m1", pool: "story", public_url: "https://s/f2.jpg", estado: "livre" },
@@ -50,7 +50,7 @@ const corpo = {
   bio: "bio",
   legendaSticker: "sticker",
   legendaDestaque: "destaque",
-  linkStory: "https://x.tech/add/t",
+  linkStory: "https://scalemaster.tech/add/tokentok",
 };
 
 const enviar = (body: unknown) => POST(new Request("https://scalemaster.tech/api/producao/lote", { method: "POST", body: JSON.stringify(body) }) as unknown as NextRequest);
@@ -122,6 +122,32 @@ describe("POST /api/producao/lote", () => {
     const json = (await res.json()) as { problemas: Array<{ estado: string }> };
     expect(res.status).toBe(409);
     expect(json.problemas.map((p) => p.estado)).toContain("em-uso");
+  });
+
+  it("input.app leva appId e o modo gravado no app (dado, não suposição)", async () => {
+    h.fake!.tabela("prod_apps_meta")[0].modo = "live";
+    const res = await enviar(corpo);
+    expect(res.status).toBe(200);
+    for (const j of h.fake!.tabela("emulator_jobs")) {
+      const input = JSON.parse(String(j.input_enc)) as { app: { appId: string; modo: string } };
+      expect(input.app).toMatchObject({ appId: "a1", modo: "live" });
+    }
+  });
+
+  it("app no limite de testers: 409 \"app no limite de testadores\" e nada gravado", async () => {
+    Object.assign(h.fake!.tabela("prod_apps_meta")[0], { contas_conectadas: 25, limite_testers: 25 });
+    const res = await enviar(corpo);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("app no limite de testadores");
+    expect(h.fake!.tabela("emulator_jobs")).toHaveLength(0);
+  });
+
+  it("lote maior que as vagas que sobram no app: 409", async () => {
+    Object.assign(h.fake!.tabela("prod_apps_meta")[0], { contas_conectadas: 24, limite_testers: 25 });
+    const res = await enviar(corpo);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("1 vaga(s)");
+    expect(h.fake!.tabela("emulator_jobs")).toHaveLength(0);
   });
 
   it("índices saem acima do que a VPS já tem (jobs e devices)", async () => {

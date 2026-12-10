@@ -31,12 +31,20 @@ export interface Modelo {
   midias: ModeloMidia[];
 }
 
+/** dev = convite/aceitar obrigatórios no NOVA_CONTA; live = dispensados (10/12). */
+export type ModoApp = "dev" | "live";
+
 export interface AppMeta {
   id: string;
   nome: string;
   linkAdd: string;
   perfilDestaque: string | null;
   nomeDestaque: string | null;
+  /** ID do app na Meta (convite de testador). null = NEXT_PUBLIC_META_CLIENT_ID. */
+  igAppId: string | null;
+  modo: ModoApp;
+  contasConectadas: number;
+  limiteTesters: number;
   ativo: boolean;
   criadoEm: string;
 }

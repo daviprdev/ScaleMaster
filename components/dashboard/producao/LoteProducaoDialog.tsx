@@ -5,6 +5,7 @@ import { Send } from "lucide-react";
 import { Banner, Button, Dialog, Input, Select, Textarea } from "@/components/ui";
 import { contagensDe, fotosLivres, previaDaPool, validarLote, type ErrosLote, type PreviaLote } from "@/lib/producao/lote";
 import { BIO_MAX, DESTAQUE_MAX, STICKER_MAX, type AppMeta, type Modelo } from "@/lib/producao/types";
+import { appsDoLote, rotuloDoApp, vagasDoApp } from "@/lib/producao/apps";
 
 /**
  * "Enviar lote" da aba Produção (itens 10–13 e 17–18): modelo, app, Códigos OTP
@@ -26,7 +27,8 @@ export function LoteProducaoDialog({
   onSaved: () => void;
 }) {
   const ativos = modelos.filter((m) => m.ativo);
-  const appsAtivos = apps.filter((a) => a.ativo);
+  // Item B: app no limite de testers não entra no select (aviso embaixo).
+  const { disponiveis: appsAtivos, noLimite } = appsDoLote(apps);
   const [modeloId, setModeloId] = React.useState("");
   const [appId, setAppId] = React.useState("");
   const [codigos, setCodigos] = React.useState("");
@@ -142,12 +144,22 @@ export function LoteProducaoDialog({
             label="App Meta"
             value={appId}
             onChange={(e) => setAppId(e.target.value)}
-            options={appsAtivos.map((a) => ({ value: a.id, label: a.nome }))}
+            options={appsAtivos.map((a) => ({ value: a.id, label: rotuloDoApp(a) }))}
             placeholder="nenhum app ativo"
-            hint={erroDe("app") ?? (app ? `destaque: @${app.perfilDestaque ?? "—"}${app.nomeDestaque ? ` · “${app.nomeDestaque}”` : ""}` : undefined)}
+            hint={erroDe("app") ?? (app ? `destaque: @${app.perfilDestaque ?? "—"}${app.nomeDestaque ? ` · “${app.nomeDestaque}”` : ""} · ${vagasDoApp(app)} vaga(s)` : undefined)}
             required
           />
         </div>
+        {app?.modo === "dev" && (
+          <Banner tone="warning">
+            App em dev: convite e aceite de testador são obrigatórios. Sem a sessão da Meta no navegador do operador, cada conta para no convite.
+          </Banner>
+        )}
+        {noLimite.length > 0 && (
+          <Banner tone="info">
+            {noLimite.map((a) => `“${a.nome}” (${a.contasConectadas}/${a.limiteTesters})`).join(", ")}: app no limite de testadores, fora da lista.
+          </Banner>
+        )}
         <Textarea
           label={`Códigos OTP (${c.quantidade} conta${c.quantidade === 1 ? "" : "s"})`}
           rows={Math.min(8, Math.max(3, c.quantidade))}

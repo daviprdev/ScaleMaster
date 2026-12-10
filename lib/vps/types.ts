@@ -276,5 +276,15 @@ export interface VpsContaInput {
    * Ausente = NOVA_CONTA pula convite/aceitar/abrirPerfil/abrirDestaque/tocarLink/
    * profissional/permitir/confirmar (APP_AUSENTE no envio, não aqui).
    */
-  app?: { igAppId: string; nome: string; perfilDestaque: string; nomeDestaque: string; link: string };
+  app?: {
+    /** prod_apps_meta.id: o sync incrementa contas_conectadas quando o confirmar dá certo. */
+    appId?: string;
+    /** dev = convite/aceitar obrigatórios; live = dispensados ("app Live: convite dispensado"). */
+    modo?: "dev" | "live";
+    igAppId: string;
+    nome: string;
+    perfilDestaque: string;
+    nomeDestaque: string;
+    link: string;
+  };
 }

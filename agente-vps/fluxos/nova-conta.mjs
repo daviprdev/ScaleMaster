@@ -56,6 +56,73 @@ export async function aceitarComEspera(c, { conta = null, app = null } = {}, { a
   throw erro;
 }
 
+/** Item A (10/12): o modo do app é dado do cadastro (prod_apps_meta.modo). Live dispensa convite e aceite. */
+export const APP_LIVE_DISPENSA = "app Live: convite dispensado";
+
+/** "live" só quando o lote mandou modo live; app presente sem modo é dev (default do banco). */
+export function modoDoApp(app) {
+  return app?.modo === "live" ? "live" : "dev";
+}
+
+function falhaQueMantem(nome, detalhe) {
+  const erro = new Error(`${nome}: ${detalhe}`);
+  // decisão: app dev sem convite/aceite para o job com o container e o volume vivos (Continuar retoma daqui).
+  erro.manterContainer = true;
+  return erro;
+}
+
+/**
+ * Etapa `convite`. Sem app no input (rota de compatibilidade): pula. App live: loga e segue.
+ * App dev: obrigatória — qualquer falha vira CONVITE_FALHOU com `manterContainer`.
+ * @param {{ input?: any, log?: (m: string) => void }} ctx
+ * @param {{ convidar?: (p: any) => Promise<any> }} [deps]
+ * @returns {Promise<string>}
+ */
+export async function rodarConvite({ input, log = () => {} }, { convidar = convidarTestador } = {}) {
+  const app = input?.app ?? null;
+  if (!app) return "sem app configurado: convite pulado";
+  if (modoDoApp(app) === "live") {
+    log(APP_LIVE_DISPENSA);
+    return APP_LIVE_DISPENSA;
+  }
+  if (!app.igAppId) throw falhaQueMantem(CONVITE_FALHOU, `app "${app.nome ?? ""}" em dev sem ID do app Meta`);
+  if (!input?.conta?.usuario) throw falhaQueMantem(CONVITE_FALHOU, "a conta ainda não tem @ para convidar");
+  try {
+    const r = await convidar({ appId: app.igAppId, usuario: input.conta.usuario, timeoutMs: 90_000, log });
+    return r?.resultado ?? `app ${app.igAppId} + @${input.conta.usuario}`;
+  } catch (e) {
+    throw falhaQueMantem(CONVITE_FALHOU, e.message);
+  }
+}
+
+/**
+ * Etapa `aceitar`. Sem app: pula. Live: loga e segue. Dev: aceitarComEspera (ACEITE_FALHOU já mantém o container).
+ * @param {any} ctx
+ * @param {{ aceitarFn?: (c: any, alvo: any) => Promise<string>, montar?: (ctx: any) => Promise<any> }} [deps]
+ * @returns {Promise<string>}
+ */
+export async function rodarAceitar(ctx, { aceitarFn = aceitarComEspera, montar } = {}) {
+  const app = ctx.input?.app ?? null;
+  if (!app) return "sem app configurado: aceitar pulado";
+  if (modoDoApp(app) === "live") {
+    ctx.log?.(APP_LIVE_DISPENSA);
+    return APP_LIVE_DISPENSA;
+  }
+  if (!app.igAppId) throw falhaQueMantem(ACEITE_FALHOU, `app "${app.nome ?? ""}" em dev sem ID do app Meta`);
+  const c = montar
+    ? await montar(ctx)
+    : await (async () => {
+        const d = await ctx.dispositivo();
+        return { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
+      })();
+  try {
+    return await aceitarFn(c, { conta: ctx.input?.conta ?? null, app });
+  } catch (e) {
+    if (e.manterContainer) throw e;
+    throw falhaQueMantem(ACEITE_FALHOU, e.message);
+  }
+}
+
 /** Texto que tornarProfissional devolve quando a conta já estava no modo profissional (oauth.mjs). */
 export const JA_ERA_PROFISSIONAL = "a conta já era profissional";
 
@@ -415,27 +482,12 @@ export const NOVA_CONTA = [
   {
     chave: "convite",
     rotulo: "Convite de testador no painel da Meta",
-    async rodar({ input, log }) {
-      const app = input?.app ?? null;
-      if (!app?.igAppId || !input?.conta?.usuario) return "sem app configurado: convite pulado";
-      try {
-        const r = await convidarTestador({ appId: app.igAppId, usuario: input.conta.usuario, timeoutMs: 120_000, log });
-        return r?.resultado ?? `app ${app.igAppId} + @${input.conta.usuario}`;
-      } catch (e) {
-        throw new Error(`${CONVITE_FALHOU}: ${e.message}`);
-      }
-    },
+    rodar: (ctx) => rodarConvite(ctx),
   },
   {
     chave: "aceitar",
     rotulo: "Aceitar o convite dentro do Instagram",
-    async rodar(ctx) {
-      const app = ctx.input?.app ?? null;
-      if (!app?.igAppId) return "sem app configurado: aceitar pulado";
-      const d = await ctx.dispositivo();
-      const c = { d, log: ctx.log, ajuda: criarAjuda({ d, perguntar: ctx.perguntar, log: ctx.log }), usuario: ctx.input?.conta?.usuario ?? "" };
-      return await aceitarComEspera(c, { conta: ctx.input?.conta ?? null, app });
-    },
+    rodar: (ctx) => rodarAceitar(ctx),
   },
   {
     chave: "foto",

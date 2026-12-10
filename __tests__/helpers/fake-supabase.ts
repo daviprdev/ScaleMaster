@@ -71,6 +71,10 @@ export function fakeSupabase(inicial: Record<string, Row[]> = {}) {
       in: (c: string, vs: unknown[]) => (filtros.push((r) => vs.includes(r[c])), b),
       gte: (c: string, v: unknown) => (filtros.push((r) => String(r[c]) >= String(v)), b),
       not: (c: string) => (filtros.push((r) => r[c] !== null && r[c] !== undefined), b),
+      is: (c: string, v: unknown) => (filtros.push((r) => (r[c] ?? null) === v), b),
+      lt: (c: string, v: unknown) => (filtros.push((r) => String(r[c]) < String(v)), b),
+      // decisão: `.or()` do PostgREST não é interpretado aqui (os testes não dependem dele).
+      or: () => b,
       order: () => b,
       limit: (n: number) => ((limite = n), b),
       single: () => ((unico = "single"), exec()),
@@ -80,5 +84,20 @@ export function fakeSupabase(inicial: Record<string, Row[]> = {}) {
     return b;
   }
 
-  return { client: { from } as unknown as SupabaseClient, db, falhar, tabela };
+  // RPCs do banco real reproduzidas aqui.
+  const chamadasRpc: Array<{ nome: string; args: Row }> = [];
+  function rpc(nome: string, args: Row = {}) {
+    chamadasRpc.push({ nome, args });
+    const msg = falhar[`rpc.${nome}`];
+    if (msg) return Promise.resolve({ data: null, error: { message: msg, code: "XX000" } });
+    if (nome === "prod_app_conectada") {
+      const app = tabela("prod_apps_meta").find((r) => r.id === args.p_app && r.user_id === args.p_user);
+      if (!app) return Promise.resolve({ data: null, error: null });
+      app.contas_conectadas = Number(app.contas_conectadas ?? 0) + 1;
+      return Promise.resolve({ data: app.contas_conectadas, error: null });
+    }
+    return Promise.resolve({ data: null, error: { message: `função ${nome} não existe`, code: "42883" } });
+  }
+
+  return { client: { from, rpc } as unknown as SupabaseClient, db, falhar, tabela, chamadasRpc };
 }

@@ -3,8 +3,8 @@ import { convidarTestador } from "../lib/otp.mjs";
 /**
  * Convidar o @ da conta como testador de um app Meta, pelo navegador do
  * operador (Playwright com perfil persistente próprio — igual ao portal de
- * OTP). Não tem conta nenhuma: é uma automação de app do dono. Timeout 120 s
- * (spec item 18). Devolve { resultado, print } onde `print` é o caminho do
+ * OTP). Não tem conta nenhuma: é uma automação de app do dono. Timeout 90 s
+ * (OPERADOR_TIMEOUT). Devolve { resultado, print } onde `print` é o caminho do
  * screenshot da página de confirmação; um erro nomeado (`OTP_LAYOUT`, sessão
  * do painel caiu, etc.) marca a etapa `convite` como falha e o job para.
  *
@@ -22,7 +22,7 @@ export default {
     const usuario = String(params?.usuario ?? "").trim();
     if (!appId || !usuario) throw new Error("meta-convite: faltou appId ou usuario (@).");
     log(`meta-convite: app ${appId} + @${usuario}`);
-    const r = await convidarTestador({ appId, usuario, timeoutMs: 120_000, log });
+    const r = await convidarTestador({ appId, usuario, timeoutMs: 90_000, log });
     return r;
   },
 };

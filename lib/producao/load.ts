@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isMissingSchemaError } from "@/lib/queue-insights/load";
 import type { AppMeta, Modelo, ModeloMidia, ProducaoResponse, PoolMidia, PoolTexto } from "./types";
+import { LIMITE_TESTERS_PADRAO, modoDoApp } from "./apps";
 
 /** Leitura da aba Produção: modelos (com pools) e apps Meta do usuário. */
 
@@ -28,6 +29,10 @@ interface AppRow {
   link_add: string;
   perfil_destaque: string | null;
   nome_destaque: string | null;
+  ig_app_id?: string | null;
+  modo?: string | null;
+  contas_conectadas?: number | null;
+  limite_testers?: number | null;
   ativo: boolean;
   criado_em: string;
 }
@@ -68,7 +73,7 @@ export async function loadProducao(admin: SupabaseClient, userId: string): Promi
       .limit(2000),
     admin
       .from("prod_apps_meta")
-      .select("id, nome, link_add, perfil_destaque, nome_destaque, ativo, criado_em")
+      .select("id, nome, link_add, perfil_destaque, nome_destaque, ig_app_id, modo, contas_conectadas, limite_testers, ativo, criado_em")
       .eq("user_id", userId)
       .order("criado_em", { ascending: true }),
   ]);
@@ -98,6 +103,10 @@ export async function loadProducao(admin: SupabaseClient, userId: string): Promi
     linkAdd: row.link_add,
     perfilDestaque: row.perfil_destaque,
     nomeDestaque: row.nome_destaque,
+    igAppId: row.ig_app_id ?? null,
+    modo: modoDoApp(row.modo),
+    contasConectadas: row.contas_conectadas ?? 0,
+    limiteTesters: row.limite_testers ?? LIMITE_TESTERS_PADRAO,
     ativo: row.ativo,
     criadoEm: row.criado_em,
   }));

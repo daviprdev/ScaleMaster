@@ -448,8 +448,9 @@ export function itensDaFaixa(nos) {
 }
 
 /**
- * Qual destaque abrir: o que bate pelo prefixo normalizado; sem nenhum, o
- * primeiro da faixa (porPrefixo = false); faixa vazia = null.
+ * Qual destaque abrir: o que bate pelo prefixo normalizado (porPrefixo = true);
+ * sem nenhum, o primeiro da faixa com porPrefixo = false — quem chama trata como
+ * DESTAQUE_POR_PREFIXO_FALHOU e para; faixa vazia = null.
  */
 export function escolherDestaque(nos, nome) {
   const itens = itensDaFaixa(nos);
@@ -458,30 +459,40 @@ export function escolherDestaque(nos, nome) {
   return achado ? { ...achado, porPrefixo: true } : { ...itens[0], porPrefixo: false };
 }
 
+/** Item C.4 (10/12): o destaque do app é garantido (tarefa destaque-do-app); sem prefixo batendo, o job para. */
+function erroPrefixo(nos, nome) {
+  const vistos = itensDaFaixa(nos).map((i) => `"${i.texto}"`).join(", ") || "nenhum";
+  const e = new Error(`${DESTAQUE_POR_PREFIXO_FALHOU}: nenhum destaque bate com "${nome}" (na faixa: ${vistos})`);
+  // decisão: container fica para o Continuar depois do "Refazer destaque".
+  e.manterContainer = true;
+  return e;
+}
+
 /**
  * Acha o destaque pelo prefixo do nome (sem emoji, acento nem caixa: "AQUI 🔗👆",
- * "Aqui" e "AQUI" batem), toca e espera o visualizador abrir. Não achou: abre o
- * primeiro da faixa e loga DESTAQUE_POR_PREFIXO_FALHOU; faixa vazia: a etapa
- * falha com o dump salvo.
+ * "Aqui" e "AQUI" batem), toca e espera o visualizador abrir. Nenhum bate:
+ * DESTAQUE_POR_PREFIXO_FALHOU para o job (nada de abrir o primeiro da faixa);
+ * faixa vazia: a etapa falha com o dump salvo.
  */
-export async function abrirDestaque(ctx, nome) {
-  const { d, log = () => {} } = ctx;
+export async function abrirDestaque(ctx, nome, { timeoutMs = 15_000 } = {}) {
+  const { d } = ctx;
   let ultimo = [];
   const escolha = await aguardar(
     d,
     (nos) => {
       ultimo = nos;
-      return escolherDestaque(nos, nome);
+      const e = escolherDestaque(nos, nome);
+      return e?.porPrefixo ? e : null;
     },
-    { timeoutMs: 15_000, descricao: `a faixa de destaques (procurando "${nome}")` }
+    { timeoutMs, descricao: `o destaque "${nome}" na faixa` }
   ).catch((e) => {
+    if (ultimo.length > 0 && itensDaFaixa(ultimo).length > 0) {
+      salvarTela(ultimo, `estruturar: ${DESTAQUE_POR_PREFIXO_FALHOU}`);
+      throw erroPrefixo(ultimo, nome);
+    }
     if (ultimo.length > 0) salvarTela(ultimo, "estruturar: faixa de destaques vazia");
     throw new Error(`a faixa de destaques do perfil está vazia: ${e.message}`);
   });
-  if (!escolha.porPrefixo) {
-    log(`${DESTAQUE_POR_PREFIXO_FALHOU}: nenhum destaque bate com "${nome}"; abrindo o primeiro da faixa ("${escolha.texto}")`);
-    salvarTela(ultimo, `estruturar: ${DESTAQUE_POR_PREFIXO_FALHOU}`);
-  }
   const rotulo = escolha.no;
   // O rótulo fica embaixo do círculo: toca no círculo; se o visualizador não abrir, no próprio rótulo.
   const toques = rotulo.texto ? [[rotulo.x, rotulo.y - 90], [rotulo.x, rotulo.y]] : [[rotulo.x, rotulo.y]];
@@ -492,7 +503,7 @@ export async function abrirDestaque(ctx, nome) {
       const nos = await d.tela().catch(() => []);
       // Story tocando costuma deixar o dump sem leitura: com o Instagram na frente, é o visualizador.
       if (nos.length === 0 ? /com\.instagram\.android/.test(await d.focoAtual()) : !noPerfil(nos) && nos.some((n) => n.pacote === INSTAGRAM)) {
-        return escolha.porPrefixo ? `destaque "${escolha.texto}" aberto` : `${DESTAQUE_POR_PREFIXO_FALHOU}: abri o primeiro destaque ("${escolha.texto}")`;
+        return `destaque "${escolha.texto}" aberto`;
       }
       await esperar(1000);
     }
@@ -512,6 +523,10 @@ async function lerComPausa(d) {
 async function reabrirDestaque(d, nos, destaque, log) {
   const escolha = escolherDestaque(nos, destaque ?? "");
   if (!escolha) throw new Error("o story do destaque fechou e a faixa de destaques não aparece mais");
+  if (!escolha.porPrefixo) {
+    salvarTela(nos, `estruturar: ${DESTAQUE_POR_PREFIXO_FALHOU}`);
+    throw erroPrefixo(nos, destaque ?? "");
+  }
   log(`o story do destaque acabou: reabrindo "${escolha.texto}"`);
   await d.tocar(escolha.no.x, escolha.no.texto ? escolha.no.y - 90 : escolha.no.y);
   await esperar(1000);

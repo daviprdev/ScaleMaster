@@ -65,6 +65,8 @@ export async function syncJobs(
 ): Promise<SyncJobsResult> {
   const terminadas: Array<{ id: string; status: string; error?: string | null }> = [];
   for (const u of updates) {
+    // Item B (10/12): `confirmar` virou done neste sync? Lê as etapas gravadas ANTES do update para contar uma vez só.
+    const confirmouAgora = etapaDone(u.steps, "confirmar") ? await confirmarAindaNaoGravado(admin, agentId, u.id) : false;
     const patch: Record<string, unknown> = { steps: u.steps, status: u.status, error: u.error, updated_at: now };
     if (u.instanceIndex !== undefined) patch.instance_index = u.instanceIndex;
     if (u.prompt !== undefined) patch.prompt = u.prompt ? JSON.stringify(u.prompt) : null;
@@ -82,6 +84,7 @@ export async function syncJobs(
     // parseCriada). Tudo UPDATE puro: job do MuMu não tem linha em vps_devices (nada acontece) e qualquer
     // erro — tabela/coluna ausente inclusive — é só logado, o sync nunca falha por isso.
     await atualizarDeviceVps(admin, u);
+    if (confirmouAgora) await contarAppConectado(admin, u.id);
     if (u.status !== "running") terminadas.push({ id: u.id, status: u.status, error: u.error });
   }
 
@@ -177,6 +180,35 @@ export async function syncJobs(
     jobs,
     replies,
   };
+}
+
+function etapaDone(steps: ReadonlyArray<JobStep> | null | undefined, key: string): boolean {
+  return Array.isArray(steps) && steps.some((s) => s?.key === key && s.status === "done");
+}
+
+/** true = a linha do job ainda não tem `confirmar` done (este sync é a transição). Erro de leitura = não conta. */
+async function confirmarAindaNaoGravado(admin: SupabaseClient, agentId: string, jobId: string): Promise<boolean> {
+  const { data, error } = await admin.from("emulator_jobs").select("steps, status").eq("id", jobId).eq("agent_id", agentId).maybeSingle();
+  if (error || !data || data.status !== "running") return false;
+  return !etapaDone(parseJobSteps(data.steps), "confirmar");
+}
+
+/**
+ * OAuth confirmado: +1 em prod_apps_meta.contas_conectadas do app do lote (input.app.appId), pela função
+ * atômica prod_app_conectada. Job sem app de produção (rota de compatibilidade) não conta. Erro só loga.
+ */
+async function contarAppConectado(admin: SupabaseClient, jobId: string): Promise<void> {
+  try {
+    const { data: row, error } = await admin.from("emulator_jobs").select("user_id, input_enc").eq("id", jobId).maybeSingle();
+    if (error || !row?.input_enc) return;
+    const input = JSON.parse(decrypt(row.input_enc as string)) as { app?: { appId?: string } };
+    const appId = input.app?.appId;
+    if (!appId) return;
+    const { error: rpcErr } = await admin.rpc("prod_app_conectada", { p_app: appId, p_user: row.user_id });
+    if (rpcErr) console.warn(`[emulador/sync] contas_conectadas não somado (${jobId}): ${rpcErr.message}`);
+  } catch (e) {
+    console.warn(`[emulador/sync] contas_conectadas (${jobId}): ${(e as Error).message}`);
+  }
 }
 
 /** UPDATEs em vps_devices e na pausa do job ligados ao andamento; erro engolido com log. */

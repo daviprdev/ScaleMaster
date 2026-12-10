@@ -12,6 +12,7 @@ import { proximaRede, proximosIndices } from "@/lib/vps/device";
 import { ErroDeLote, carregarEstadoVps, conferirProxiesEmUso, escolherProxies, gerarDeviceIsolado, gravarContaComDevice, registrarIpsUsados, unirEmUso, type ProblemaProxy } from "@/lib/vps/criar-lote";
 import { gerarPessoa } from "@/lib/vps/pessoa";
 import { APP_AUSENTE, resolverIgAppId } from "@/lib/vps/estruturacao";
+import { LIMITE_TESTERS_PADRAO, modoDoApp } from "@/lib/producao/apps";
 import type { VpsContaInput } from "@/lib/vps/types";
 
 export const dynamic = "force-dynamic";
@@ -48,9 +49,13 @@ export async function POST(req: NextRequest) {
   if (!modelo.ativo) return NextResponse.json({ error: "O modelo está inativo." }, { status: 409 });
   // 09/12: ig_app_id agora vive em prod_apps_meta (migration prod_apps_meta_ig_app_id).
   // Fallback para NEXT_PUBLIC_META_CLIENT_ID quando a linha não tem (conta antiga).
-  const { data: app } = await admin.from("prod_apps_meta").select("id, nome, link_add, perfil_destaque, nome_destaque, ig_app_id, ativo").eq("id", appId).eq("user_id", user.id).maybeSingle();
+  const { data: app } = await admin.from("prod_apps_meta").select("id, nome, link_add, perfil_destaque, nome_destaque, ig_app_id, modo, contas_conectadas, limite_testers, ativo").eq("id", appId).eq("user_id", user.id).maybeSingle();
   if (!app) return NextResponse.json({ error: "App Meta não encontrado." }, { status: 404 });
   if (!app.ativo) return NextResponse.json({ error: "O app Meta está inativo." }, { status: 409 });
+  const modo = modoDoApp(app.modo);
+  const conectadas = Number(app.contas_conectadas ?? 0);
+  const limiteTesters = Number(app.limite_testers ?? LIMITE_TESTERS_PADRAO);
+  if (conectadas >= limiteTesters) return NextResponse.json({ error: `app no limite de testadores (${conectadas}/${limiteTesters}).` }, { status: 409 });
   const resolvido = resolverIgAppId(app, process.env.NEXT_PUBLIC_META_CLIENT_ID);
   if ("error" in resolvido) return NextResponse.json({ error: resolvido.error }, { status: 400 });
   const igAppId = resolvido.igAppId;
@@ -59,7 +64,7 @@ export async function POST(req: NextRequest) {
   const nomeDestaque = String(app.nome_destaque ?? "").trim();
   const linkAdd = String(app.link_add ?? "").trim();
   if (!perfilDestaque || !nomeDestaque || !linkAdd) return NextResponse.json({ error: `${APP_AUSENTE}: o app "${app.nome}" está sem perfilDestaque, nomeDestaque ou link.` }, { status: 400 });
-  const appDoLote = { igAppId, nome: String(app.nome ?? ""), perfilDestaque, nomeDestaque, link: linkAdd };
+  const appDoLote = { appId: String(app.id), modo, igAppId, nome: String(app.nome ?? ""), perfilDestaque, nomeDestaque, link: linkAdd };
 
   // OTPs: quantidade = linhas válidas; código repetido bloqueia (item 17).
   const linhasOtp = String(body.codigos ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -67,6 +72,8 @@ export async function POST(req: NextRequest) {
   if (otps.some((l) => l === null)) return NextResponse.json({ error: 'Linha de OTP fora do formato "link | código".' }, { status: 400 });
   const otpsValidas = otps as Array<{ link: string; codigo: string }>;
   if (otpsValidas.length === 0) return NextResponse.json({ error: "Nenhuma linha de OTP válida." }, { status: 400 });
+  // decisão: o lote inteiro tem que caber nas vagas de tester que sobram no app.
+  if (otpsValidas.length > limiteTesters - conectadas) return NextResponse.json({ error: `O app "${app.nome}" tem ${limiteTesters - conectadas} vaga(s) de tester (${conectadas}/${limiteTesters}); o lote pede ${otpsValidas.length}.` }, { status: 409 });
   const vistas = new Set<string>();
   for (const o of otpsValidas) {
     const chave = `${o.link}|${o.codigo}`;

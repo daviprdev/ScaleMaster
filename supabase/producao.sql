@@ -55,6 +55,27 @@ create table if not exists public.prod_apps_meta (
 
 create index if not exists prod_apps_meta_user_idx on public.prod_apps_meta (user_id, ativo);
 
+-- 09/12: ID do app Meta (convite de testador). Null = cai em NEXT_PUBLIC_META_CLIENT_ID.
+alter table public.prod_apps_meta add column if not exists ig_app_id text;
+
+-- 10/12: modo do app (dev = convite+aceitar obrigatórios; live = dispensados) e limite de testers.
+alter table public.prod_apps_meta add column if not exists modo text not null default 'dev';
+alter table public.prod_apps_meta drop constraint if exists prod_apps_meta_modo_check;
+alter table public.prod_apps_meta add constraint prod_apps_meta_modo_check check (modo in ('dev','live'));
+alter table public.prod_apps_meta add column if not exists contas_conectadas int not null default 0;
+alter table public.prod_apps_meta add column if not exists limite_testers int not null default 25;
+alter table public.prod_apps_meta drop constraint if exists prod_apps_meta_limite_check;
+alter table public.prod_apps_meta add constraint prod_apps_meta_limite_check check (limite_testers between 1 and 10000 and contas_conectadas >= 0);
+
+-- Incremento atômico de contas_conectadas quando o `confirmar` do OAuth dá certo (lib/emulador/sync-jobs.ts).
+create or replace function public.prod_app_conectada(p_app uuid, p_user uuid)
+returns int language sql security definer set search_path = public as $$
+  update public.prod_apps_meta set contas_conectadas = contas_conectadas + 1
+   where id = p_app and user_id = p_user
+  returning contas_conectadas;
+$$;
+revoke all on function public.prod_app_conectada(uuid, uuid) from public, anon, authenticated;
+
 alter table public.prod_modelos       enable row level security;
 alter table public.prod_modelo_midias enable row level security;
 alter table public.prod_apps_meta     enable row level security;
