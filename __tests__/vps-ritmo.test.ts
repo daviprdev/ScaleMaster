@@ -73,21 +73,6 @@ describe("coordenadas fixas", () => {
   });
 });
 
-// Medição (item G): média por etapa.
-describe("mediaPorEtapa", () => {
-  it("média dos steps done com ms; agente antigo sem ms não conta", async () => {
-    const { mediaPorEtapa } = await import("../lib/vps/painel");
-    const jobs = [
-      { steps: [{ key: "cadastro", status: "done", message: null, ms: 60_000 }, { key: "abrir", status: "done", message: null, ms: 20_000 }] },
-      { steps: [{ key: "cadastro", status: "done", message: null, ms: 120_000 }, { key: "abrir", status: "done", message: null }] },
-      { steps: [{ key: "cadastro", status: "error", message: "x", ms: 5_000 }] },
-    ] as never;
-    const m = mediaPorEtapa(jobs);
-    expect(m.get("cadastro")).toBe(90_000);
-    expect(m.get("abrir")).toBe(20_000);
-  });
-});
-
 // D (aquecimento fora do fluxo): NOVA_CONTA sem seguir/reels e FLUXOS com aquecer.
 describe("aquecimento como job próprio", () => {
   it("criação não tem etapas de aquecimento; fluxo aquecer existe", async () => {

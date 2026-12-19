@@ -30,7 +30,6 @@ import {
   Lock,
   UserPlus,
   Bot,
-  Layers,
   CheckCircle2,
   ListVideo,
   Monitor,
@@ -68,12 +67,6 @@ const navGroups: NavGroup[] = [
       { label: "Fila", href: "/dashboard/fila", icon: ListVideo },
       { label: "Stories", href: "/dashboard/stories", icon: ImagePlay },
       { label: "Publicados", href: "/dashboard/publicados", icon: CheckCircle2 },
-    ],
-  },
-  {
-    label: "AUTOMAÇÃO",
-    items: [
-      { label: "Produção", href: "/dashboard/producao", icon: Layers },
     ],
   },
   {

@@ -131,10 +131,10 @@ Só três coisas: captcha de token sem navegador disponível, código SMS sem pr
 
 | Sistema | Diretório | Aba no dashboard | Mecanismo | Status |
 |---------|-----------|------------------|-----------|--------|
-| **agente-vps** (redroid) | `agente-vps/` | `/dashboard/producao` | Containers redroid na VPS, uma proxy por conta, adb | **Principal** |
+| **agente-vps** (redroid) | `agente-vps/` | nenhuma (removida em 19/12) | Containers redroid na VPS, uma proxy por conta, adb | **Sem uso** |
 
 - O caminho das contas é **redroid**. Playwright existe só para o OTP (`agente-vps/lib/otp.mjs`, portal de OTP em navegador headless) — é a única dependência de Playwright do projeto.
-- `agente-vps-v2/` (Patchright), a aba Contas AdsPower, `agente-adspower/` e `agente-win/` foram removidos em 08/12; as tabelas `ads_*` ficam no banco como legado documentado. A aba única é `/dashboard/producao` (lote no topo, infra da VPS no rodapé); captcha no cadastro é terminal (ALERTA_ROBO, descarta container e volume).
+- `agente-vps-v2/` (Patchright), a aba Contas AdsPower, `agente-adspower/` e `agente-win/` foram removidos em 08/12; as tabelas `ads_*` ficam no banco como legado documentado. A aba `/dashboard/producao` e as rotas dela saíram em 19/12 (ver Histórico); captcha no cadastro é terminal (ALERTA_ROBO, descarta container e volume).
 
 ## Divisão de trabalho (fixa)
 
@@ -195,6 +195,7 @@ O worker RPA Python (`/opt/worker-rpa`) foi desativado durante a migração. Onb
 
 ## Histórico
 
+- **2026-12-19:** aba Produção (única de automação) removida do SaaS: página, `/api/producao`, `/api/vps`, `/api/emulador`, `lib/producao`, `lib/vps`, `lib/emulador` e testes. Ficaram `agente-vps/`, o serviço na VPS (sem a API, só tenta reconectar) e as tabelas `emulator_*`, `vps_devices`, `prod_*`. Para voltar: `git revert` do commit da remoção.
 - **2026-12-09:** limpeza em srv2155190 — 100 containers órfãos + 100 volumes + 100 retratos foram apagados, preservando só `ig-1` (disco 95 → 21 GB). Causa raiz: `lib/vps/remover-conta.ts` apaga a linha de `vps_devices` antes do agente executar o comando de delete, e `limparOrfaosAntigos` esperava 24 h de parado — baixei para 1 h em `agente-vps/lib/supervisor.mjs` (a função já filtra por `conhecidos` e `ativos`).
 - **2026-11-29:** abas Emulador (MuMu) e Contas VPS (redroid) removidas do SaaS: páginas, `/api/emulador`, `/api/vps`, `lib/emulador`, `lib/vps`, `agente-mumu/`, `agente-vps/`, `scripts/vps/`, SQLs e testes. Correção (09/12): `agente-vps/` foi restaurado depois e as tabelas `emulator_agents`, `emulator_jobs`, `emulator_commands` e `vps_devices` **não** foram apagadas do Supabase — estão lá, zeradas (exceto `emulator_agents`, 1 linha do srv2155190). A rota `/add/<token>/convite` do link mágico continua.
 - **2026-11-25:** produção migrada para o Cloudflare Workers (OpenNext, plano pago). Crons no Worker desde 15:18 UTC (timers da VPS desabilitados), domínio no Worker desde 15:48 UTC. Sem FFmpeg, sem proxies, sem python-server; aba Contas VPS desligada. Roteiro em `docs/migracao-cloudflare.md`.
