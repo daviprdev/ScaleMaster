@@ -1,0 +1,15 @@
+{
+  "name": "scalemaster-agente-local",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Agente de contas Instagram no PC do dono (WSL2). Patchright + proxy sticky por conta.",
+  "dependencies": {
+    "patchright": "^1.52.0",
+    "p-queue": "^8.1.0"
+  },
+  "scripts": {
+    "start": "node agente.mjs rodar",
+    "dry-run": "node agente.mjs dry-run"
+  }
+}
