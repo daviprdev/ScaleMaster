@@ -33,6 +33,7 @@ import {
   CheckCircle2,
   ListVideo,
   Monitor,
+  Smartphone,
 } from "lucide-react";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { cn } from "@/lib/utils";
@@ -57,6 +58,7 @@ const navGroups: NavGroup[] = [
     items: [
       { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, exact: true },
       { label: "Contas", href: "/dashboard/accounts", icon: Users },
+      { label: "Fábrica", href: "/dashboard/contas", icon: Smartphone },
     ],
   },
   {
