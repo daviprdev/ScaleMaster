@@ -33,10 +33,12 @@ export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLot
     ? appSelecionado.limite_testers - appSelecionado.contas_conectadas
     : 0;
 
+  const CODE_RE = /^[A-Z0-9]{8}$/;
   const codigosParsed = codigosText
     .split("\n")
-    .map((l) => l.trim())
+    .map((l) => l.trim().replace(/\s+/g, "").toUpperCase())
     .filter(Boolean);
+  const codigosInvalidos = codigosParsed.filter((c) => !CODE_RE.test(c));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,6 +70,10 @@ export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLot
     }
     if (codigosParsed.length !== quantidade) {
       setErro(`Codigos do portal: precisa de ${quantidade}, tem ${codigosParsed.length}. Um por linha.`);
+      return;
+    }
+    if (codigosInvalidos.length > 0) {
+      setErro(`Codigos invalidos (8 chars A-Z0-9): ${codigosInvalidos.slice(0, 3).join(", ")}`);
       return;
     }
 
@@ -193,19 +199,24 @@ export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLot
           </label>
           <textarea
             value={codigosText}
-            onChange={(e) => setCodigosText(e.target.value)}
+            onChange={(e) => setCodigosText(e.target.value.toUpperCase())}
             rows={Math.min(quantidade, 6)}
-            placeholder={`codigo1\ncodigo2\ncodigo3`}
-            className="w-full bg-ink/5 border border-ink/10 rounded px-3 py-2 text-sm text-ink font-mono placeholder:text-ink-2/50"
+            placeholder={`ABCD1234\nEFGH5678\nIJKL9012`}
+            className="w-full bg-ink/5 border border-ink/10 rounded px-3 py-2 text-sm text-ink font-mono uppercase placeholder:text-ink-2/50"
           />
           <div className="mt-1 text-xs text-ink-2">
             {codigosParsed.length}/{quantidade} codigos
-            {codigosParsed.length === quantidade && (
+            {codigosParsed.length === quantidade && codigosInvalidos.length === 0 && (
               <span className="ml-2 text-green-400">OK</span>
             )}
             {codigosParsed.length !== quantidade && codigosParsed.length > 0 && (
               <span className="ml-2 text-yellow-400">
                 {codigosParsed.length < quantidade ? "faltam" : "sobrando"}
+              </span>
+            )}
+            {codigosInvalidos.length > 0 && (
+              <span className="ml-2 text-red-400">
+                {codigosInvalidos.length} invalido(s)
               </span>
             )}
           </div>

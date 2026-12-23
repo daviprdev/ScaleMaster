@@ -11,7 +11,7 @@ const IPINFO_TIMEOUT = 10_000;
 const IG_TIMEOUT = 15_000;
 const MAX_PROXY_RETRIES = 3;
 
-export async function healthCheck(page, { contaId, saasUrl, saasToken }) {
+export async function healthCheck(page, { contaId, proxyId, saasUrl, saasToken }) {
   for (let tentativa = 1; tentativa <= MAX_PROXY_RETRIES; tentativa++) {
     const resultado = await verificarProxy(page);
 
@@ -25,7 +25,7 @@ export async function healthCheck(page, { contaId, saasUrl, saasToken }) {
     if (resultado.erro?.includes("ALERTA_ROBO") || resultado.erro?.includes("checkpoint")) {
       if (tentativa < MAX_PROXY_RETRIES) {
         log(`[proxy] ${contaId.slice(0, 8)} PROXY_QUEIMADO, tentando nova proxy...`);
-        await reportarProxyQueimada(contaId, resultado.erro, { saasUrl, saasToken });
+        await reportarProxyQueimada(contaId, resultado.erro, { saasUrl, saasToken, proxyId });
         await sleep(3000);
         continue;
       }
@@ -85,15 +85,16 @@ async function verificarProxy(page) {
   }
 }
 
-async function reportarProxyQueimada(contaId, erro, { saasUrl, saasToken }) {
+async function reportarProxyQueimada(contaId, erro, { saasUrl, saasToken, proxyId }) {
+  if (!proxyId) return;
   try {
-    await fetch(`${saasUrl}/api/contas/agente/proxy-queimada`, {
+    await fetch(`${saasUrl}/api/contas/proxies/${proxyId}/queimar`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${saasToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ conta_id: contaId, erro }),
+      body: JSON.stringify({ erro }),
       signal: AbortSignal.timeout(10_000),
     });
   } catch {

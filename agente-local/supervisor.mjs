@@ -140,7 +140,12 @@ export class Supervisor {
 
   iniciarXvfb(display, slot) {
     try {
-      const proc = spawn("Xvfb", [display, "-screen", "0", "1280x720x24", "-nolisten", "tcp"], {
+      execSync("which Xvfb", { stdio: "ignore" });
+    } catch {
+      throw new Error("XVFB_AUSENTE: Xvfb não encontrado no PATH");
+    }
+    try {
+      const proc = spawn("Xvfb", [display, "-screen", "0", "1366x900x24", "-nolisten", "tcp"], {
         stdio: "ignore",
         detached: true,
       });

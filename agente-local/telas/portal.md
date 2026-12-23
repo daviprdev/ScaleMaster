@@ -1,48 +1,99 @@
-# Telas do Portal Gmail (OTP)
+# Telas do Portal Gmail — portalapi.shop/mail
 
-## Visão Geral
+Dump feito em 22/12/2026 pelo browser do Claude no DOM real.
+Todos os seletores abaixo são usados em `lib/portal.mjs`.
 
-O portal é uma aplicação web (URL configurável em `AGENTE_PORTAL_URL` / `portal_url` do lote)
-que fornece endereços Gmail temporários e recebe os códigos de confirmação do Instagram.
+## Tela 1 — Login (redeem code)
 
-## Fluxo (passos A–F)
+**URL:** `https://portalapi.shop/mail`
 
-### A. Acesso inicial
-- GET `{portal_url}` — tela de código de acesso
-- Campo: "Código de acesso" / "Access code"
-- Valor: `portal_codigo` da conta (1 código por conta no lote)
-
-### B. Sessão iniciada
-- Após código válido, portal mostra:
-  - Endereço Gmail gerado (ex: `nome.aleatorio1234@gmail.com`)
-  - Status: "Aguardando e-mail..." / "Waiting for email..."
-
-### C. Envio do e-mail pelo Instagram
-- Após preencher o e-mail no formulário do IG e submeter:
-  - Instagram manda código de 6 dígitos para o Gmail
-
-### D. Portal recebe o código
-- Portal mostra: "Código recebido: XXXXXX"
-- Ou via API: GET `{portal_url}/api/codigo?session_id={session_id}`
-  - Retorna: `{ "codigo": "123456", "email": "...@gmail.com" }`
-
-### E. Preenchimento no Instagram
-- O agente lê o código do portal e preenche no campo de OTP do IG
-
-### F. Confirmação
-- Instagram confirma o código → segue para boas-vindas ou próxima tela
-
-## Interação programática
-
-```javascript
-// 1. Abrir sessão
-const sessao = await iniciarSessao(portalUrl, codigoPortal);
-// sessao = { session_id, email }
-
-// 2. Ler endereço Gmail
-const gmail = sessao.email;
-
-// 3. Aguardar código
-const codigo = await esperarCodigoConfirmacao(portalUrl, sessao.session_id, timeout);
-// codigo = "123456" ou null (timeout)
 ```
+┌────────────────────────────────────┐
+│ Portal Code                        │
+│ Open your OTP session              │
+│ Enter your redeem code...          │
+│ ┌──────────────────────────────┐   │
+│ │ ENTER REDEEM CODE            │   │
+│ └──────────────────────────────┘   │
+│ [ Continue to Inbox → ]            │
+│ Keep your Portal Code private.     │
+└────────────────────────────────────┘
+```
+
+| Elemento | Seletor | Atributos |
+|----------|---------|-----------|
+| Form | `form[method="post"]` | action=`/mail` |
+| Input do código | `input[name="code"]` | maxlength=16, placeholder="ENTER REDEEM CODE" |
+| Botão submit | `button.btn.btn-primary[type="submit"]` | texto "Continue to Inbox →" |
+
+**Comportamento:** POST `/mail` com `code=<valor>`. Código válido → redireciona para inbox. Código inválido → recarrega com erro (toast ou alert).
+
+## Tela 2 — Inbox (sessão ativa)
+
+Após código válido, o JS inline reorganiza o DOM:
+
+```
+┌────────────────────────────────────┐
+│ GMAIL OTP BOT · PORTAL             │
+│                                    │
+│ ┌──────────────────────────────┐   │
+│ │ Your email                   │   │
+│ │ xxxxxx@gmail.com             │   │  ← #email (.addr)
+│ │ [Copy email]                 │   │
+│ └──────────────────────────────┘   │
+│                                    │
+│ ┌──────────────────┐ ┌──────────┐  │
+│ │ Latest code (OTP)│ │Time left │  │
+│ │ — / 123456       │ │ 19:42    │  │  ← #breeze-code
+│ │ [Copy code]      │ │          │  │
+│ └──────────────────┘ └──────────┘  │
+│                                    │
+│ ┌──────────────────────────────┐   │
+│ │ Incoming messages [Refresh]  │   │  ← #mails (.breeze-inbox)
+│ │ ┌────────────────────────┐   │   │
+│ │ │ mail-card              │   │   │  ← .mail-card
+│ │ │ from: Instagram        │   │   │
+│ │ │ subject: ...           │   │   │
+│ │ └────────────────────────┘   │   │
+│ └──────────────────────────────┘   │
+└────────────────────────────────────┘
+```
+
+| Elemento | Seletor | Notas |
+|----------|---------|-------|
+| Endereço Gmail | `#email` | Classe `.addr`. innerText = endereço puro |
+| Valor OTP | `#breeze-code` | Classe `.breeze-code`. Texto "—" enquanto aguarda, `\d{6}` quando chega |
+| Botão copy OTP | `#copy-otp` | `button.btn.btn-secondary`, disabled enquanto sem código |
+| Timer | `#timer-box` → dentro de `#breeze-timer-slot` | Dentro de `.breeze-clock` |
+| Container de emails | `#mails` | Dentro de card `.breeze-inbox` |
+| Email individual | `.mail-card` | Dentro de `#mails` |
+| Botão refresh | `button.btn.btn-secondary` dentro de `.breeze-inbox .section-head` | Texto "Refresh inbox" |
+| Seção OTP | `.breeze-otp` | Contém `#breeze-code` e `#copy-otp` |
+| Seção timer | `.breeze-clock` | Contém `#breeze-timer-slot` |
+| Grid principal | `.breeze-grid` | Contém o layout após login |
+| Hero | `.breeze-hero` | Título e descrição |
+| Sessão | `.breeze-session` | Contém OTP + timer |
+
+## Seletores para o código (3 estratégias, em ordem)
+
+1. **`#breeze-code`** — elemento dedicado ao OTP, texto `\d{6}` quando pronto
+2. **`.breeze-code`** — classe equivalente ao id
+3. **Fallback regex:** `page.evaluate(() => document.body.innerText)` → `\b(\d{6})\b`
+
+## Seletores para o endereço Gmail (3 estratégias, em ordem)
+
+1. **`#email`** — elemento dedicado, innerText = endereço puro
+2. **`.addr`** — classe do mesmo elemento
+3. **Fallback regex:** `innerText` da página → `[\w.+-]+@[\w-]+\.[\w.]+`
+
+## Código: validação
+
+Formato: exatamente 8 caracteres, `^[A-Z0-9]{8}$`.
+Normalização obrigatória: `trim()`, remover espaços internos, `toUpperCase()`.
+Uso único: após clique em "Continue to Inbox →", o código está queimado.
+
+## Sessão
+
+Duração: 20 minutos para Instagram/gmail.com (conforme "Session · 20 minutes").
+Auto-refresh: o portal recarrega mensagens automaticamente.
+O agente pode forçar refresh via `page.reload()` ou clique no botão Refresh.

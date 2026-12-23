@@ -153,6 +153,15 @@ function ContaRow({
   );
 }
 
+const AGUARDANDO_LABEL: Record<string, string> = {
+  portal_codigo: "Código do Portal",
+  gmail: "Endereço Gmail",
+  codigo_confirmacao: "Código de Confirmação",
+  captcha: "Captcha",
+  convidador_login: "Login do Convidador",
+  facebook_login: "Login do Facebook",
+};
+
 function HumanoModal({
   conta,
   onClose,
@@ -164,6 +173,9 @@ function HumanoModal({
 }) {
   const [valor, setValor] = useState("");
   const [enviando, setEnviando] = useState(false);
+
+  const tipo = conta.aguardando_humano?.tipo ?? "?";
+  const label = AGUARDANDO_LABEL[tipo] ?? tipo;
 
   const handleEnviar = async () => {
     if (!valor.trim() || !conta.aguardando_humano?.comando_id) return;
@@ -184,7 +196,7 @@ function HumanoModal({
         </h3>
 
         <div className="text-xs text-ink-2">
-          Tipo: <span className="text-orange-400 font-medium">{conta.aguardando_humano?.tipo ?? "?"}</span>
+          Tipo: <span className="text-orange-400 font-medium">{label}</span>
         </div>
 
         {conta.aguardando_humano?.print_url && (
