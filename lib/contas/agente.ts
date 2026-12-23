@@ -51,13 +51,15 @@ export interface SyncPayload {
   agente_id: string;
   versao: string;
   slots: number;
-  capacidade: { livre_mb: number; vcpu: number; disco_livre_gb: number };
+  capacidade: { livre_mb: number; vcpu: number; disco_livre_gb: number; em_espera?: number };
   tarefas: Array<{
     id: string;
     status: "rodando" | "done" | "falha" | "aguardando_humano";
     passo?: string;
     erro?: string;
     ms?: number;
+    aguardando?: string;
+    print_url?: string;
   }>;
 }
 
@@ -68,10 +70,15 @@ export interface ComandoOut {
   payload: Record<string, unknown>;
 }
 
+export interface RespostaOut {
+  id: string;
+  resposta: string;
+}
+
 export async function processSync(
   agente: { id: string; slots: number },
   body: SyncPayload,
-): Promise<{ comandos: ComandoOut[] }> {
+): Promise<{ comandos: ComandoOut[]; respostas: RespostaOut[] }> {
   const admin = getSupabaseAdmin();
   const agora = new Date();
 
@@ -96,57 +103,70 @@ export async function processSync(
         .eq("id", t.id)
         .eq("status", "rodando");
 
-      if (t.status === "done") {
-        const { data: cmd } = await admin
-          .from("contas_comandos")
-          .select("conta_id, kind")
-          .eq("id", t.id)
-          .single();
-        if (cmd) {
-          await advanceContaStatus(admin, cmd.conta_id, cmd.kind, "done", null);
-        }
-      }
-      if (t.status === "falha") {
-        const { data: cmd } = await admin
-          .from("contas_comandos")
-          .select("conta_id, kind")
-          .eq("id", t.id)
-          .single();
-        if (cmd) {
-          await advanceContaStatus(admin, cmd.conta_id, cmd.kind, "falha", t.erro ?? null);
-        }
+      const { data: cmd } = await admin
+        .from("contas_comandos")
+        .select("conta_id, kind, payload")
+        .eq("id", t.id)
+        .single();
+      if (cmd) {
+        await advanceContaStatus(admin, cmd.conta_id, cmd.kind, t.status, t.erro ?? null, cmd.payload);
       }
     }
 
     if (t.status === "aguardando_humano") {
       await admin
         .from("contas_comandos")
-        .update({ status: "aguardando_humano", resultado: { erro: t.erro ?? null } })
+        .update({
+          status: "aguardando_humano",
+          aguardando: t.aguardando ?? null,
+          resultado: { erro: t.erro ?? null, print_url: t.print_url ?? null },
+        })
         .eq("id", t.id)
         .eq("status", "rodando");
     }
 
     if (t.status === "rodando" && t.passo) {
-      await admin
-        .from("contas_eventos")
-        .insert({ conta_id: (await admin.from("contas_comandos").select("conta_id").eq("id", t.id).single()).data?.conta_id, passo: t.passo, ms: t.ms ?? null });
+      const { data: cmdRef } = await admin
+        .from("contas_comandos")
+        .select("conta_id")
+        .eq("id", t.id)
+        .single();
+      if (cmdRef) {
+        await admin
+          .from("contas_eventos")
+          .insert({ conta_id: cmdRef.conta_id, passo: t.passo, ms: t.ms ?? null, print_url: t.print_url ?? null });
+      }
     }
   }
 
+  // Respostas para comandos em aguardando_humano que receberam resposta
+  const { data: comRespostas } = await admin
+    .from("contas_comandos")
+    .select("id, resposta")
+    .eq("status", "aguardando_humano")
+    .not("resposta", "is", null);
+
+  const respostas: RespostaOut[] = (comRespostas ?? []).map((r: any) => ({
+    id: r.id,
+    resposta: r.resposta,
+  }));
+
   // decisão: disco baixo no agente = não entrega novos comandos
   if (body.capacidade.disco_livre_gb < 20) {
-    return { comandos: [] };
+    return { comandos: [], respostas };
   }
 
-  const slotsLivres = body.slots - body.tarefas.filter((t) => t.status === "rodando").length;
-  if (slotsLivres <= 0) return { comandos: [] };
+  const emEspera = body.capacidade.em_espera ?? 0;
+  const rodando = body.tarefas.filter((t) => t.status === "rodando" || t.status === "aguardando_humano").length;
+  const slotsLivres = body.slots - rodando - emEspera;
+  if (slotsLivres <= 0) return { comandos: [], respostas };
 
   const leaseAte = new Date(agora.getTime() + LEASE_MS).toISOString();
 
   // Reclama comandos com lease vencido (tentativas < MAX)
   const { data: vencidos } = await admin
     .from("contas_comandos")
-    .select("id, kind, conta_id, payload")
+    .select("id, kind, conta_id, payload, tentativas")
     .eq("status", "rodando")
     .lt("lease_ate", agora.toISOString())
     .lt("tentativas", MAX_TENTATIVAS)
@@ -161,9 +181,7 @@ export async function processSync(
         .update({
           status: "rodando",
           lease_ate: leaseAte,
-          tentativas: (v as unknown as { tentativas?: number }).tentativas
-            ? ((v as unknown as { tentativas: number }).tentativas + 1)
-            : 1,
+          tentativas: (v.tentativas ?? 0) + 1,
         })
         .eq("id", v.id);
       comandos.push({ id: v.id, kind: v.kind, conta_id: v.conta_id, payload: v.payload as Record<string, unknown> });
@@ -171,19 +189,31 @@ export async function processSync(
   }
 
   // Marca comandos vencidos com 3+ tentativas como falha
-  await admin
+  const { data: falhados } = await admin
     .from("contas_comandos")
-    .update({ status: "falha", resultado: { erro: "MAX_TENTATIVAS" } })
+    .select("id, conta_id, kind, payload")
     .eq("status", "rodando")
     .lt("lease_ate", agora.toISOString())
     .gte("tentativas", MAX_TENTATIVAS);
 
+  if (falhados && falhados.length > 0) {
+    for (const f of falhados) {
+      await admin
+        .from("contas_comandos")
+        .update({ status: "falha", resultado: { erro: "MAX_TENTATIVAS" } })
+        .eq("id", f.id);
+      await advanceContaStatus(admin, f.conta_id, f.kind, "falha", "MAX_TENTATIVAS", f.payload);
+    }
+  }
+
   const restante = slotsLivres - comandos.length;
   if (restante > 0) {
+    // decisão: só entrega comandos com disponivel_em <= now()
     const { data: pendentes } = await admin
       .from("contas_comandos")
       .select("id, kind, conta_id, payload")
       .eq("status", "pendente")
+      .lte("disponivel_em", agora.toISOString())
       .order("criado_em", { ascending: true })
       .limit(restante);
 
@@ -199,15 +229,23 @@ export async function processSync(
     }
   }
 
-  return { comandos };
+  return { comandos, respostas };
 }
 
+// ─────────────── Máquina de estados ───────────────
+// pendente → cadastrando → cadastrada → perfil → convidando → aguardando_aceite
+// → aceitando → oauth → conectada → aquecendo → pronta
+// falha a partir de qualquer estado
+
+type AdminClient = ReturnType<typeof getSupabaseAdmin>;
+
 async function advanceContaStatus(
-  admin: ReturnType<typeof getSupabaseAdmin>,
+  admin: AdminClient,
   contaId: string,
   kind: string,
   result: "done" | "falha",
   erro: string | null,
+  payload?: any,
 ) {
   const now = new Date().toISOString();
   if (result === "falha") {
@@ -218,36 +256,89 @@ async function advanceContaStatus(
     return;
   }
 
-  const statusMap: Record<string, string> = {
-    cadastrar: "cadastrada",
-    perfil: "conectando",
-    conectar: "conectada",
-    aquecer: "pronta",
-  };
-
-  const novoStatus = statusMap[kind];
-  if (novoStatus) {
-    await admin
-      .from("contas")
-      .update({ status: novoStatus, atualizado_em: now })
-      .eq("id", contaId);
-  }
-
-  if (kind === "conectar") {
-    const { data: conta } = await admin
-      .from("contas")
-      .select("lote_id")
-      .eq("id", contaId)
-      .single();
-    if (conta) {
-      const { data: lote } = await admin
-        .from("contas_lotes")
-        .select("app_id")
-        .eq("id", conta.lote_id)
-        .single();
-      if (lote) {
-        await admin.rpc("contas_app_conectada", { p_app: lote.app_id });
+  // Transições done por kind
+  switch (kind) {
+    case "cadastrar": {
+      await admin.from("contas").update({ status: "cadastrada", atualizado_em: now }).eq("id", contaId);
+      await admin.from("contas_comandos").insert({
+        conta_id: contaId,
+        kind: "perfil",
+        payload: {},
+        status: "pendente",
+      });
+      break;
+    }
+    case "perfil": {
+      await admin.from("contas").update({ status: "convidando", atualizado_em: now }).eq("id", contaId);
+      await admin.from("contas_comandos").insert({
+        conta_id: contaId,
+        kind: "convidar",
+        payload: {},
+        status: "pendente",
+      });
+      break;
+    }
+    case "convidar": {
+      const espera = Number(process.env.AGENTE_CONVITE_ESPERA_MS) || 120_000;
+      const disponivel = new Date(Date.now() + espera).toISOString();
+      await admin.from("contas").update({ status: "aguardando_aceite", convidado_em: now, atualizado_em: now }).eq("id", contaId);
+      await admin.from("contas_comandos").insert({
+        conta_id: contaId,
+        kind: "aceitar_convite",
+        payload: {},
+        status: "pendente",
+        disponivel_em: disponivel,
+      });
+      break;
+    }
+    case "aceitar_convite": {
+      await admin.from("contas").update({ status: "oauth", atualizado_em: now }).eq("id", contaId);
+      await admin.from("contas_comandos").insert({
+        conta_id: contaId,
+        kind: "oauth",
+        payload: {},
+        status: "pendente",
+      });
+      break;
+    }
+    case "oauth": {
+      await admin.from("contas").update({ status: "conectada", atualizado_em: now }).eq("id", contaId);
+      const { data: conta } = await admin.from("contas").select("lote_id").eq("id", contaId).single();
+      if (conta) {
+        const { data: lote } = await admin.from("contas_lotes").select("app_id").eq("id", conta.lote_id).single();
+        if (lote) {
+          await admin.rpc("contas_app_conectada", { p_app: lote.app_id });
+        }
       }
+      await admin.from("contas_comandos").insert({
+        conta_id: contaId,
+        kind: "aquecer",
+        payload: { dia: 1 },
+        status: "pendente",
+      });
+      break;
+    }
+    case "aquecer": {
+      const dia = payload?.dia ?? 1;
+      const pronta = payload?.pronta ?? (dia >= 3);
+      if (pronta) {
+        await admin.from("contas").update({ status: "pronta", atualizado_em: now }).eq("id", contaId);
+      } else {
+        // próximo dia com disponivel_em de 20h
+        const disponivel = new Date(Date.now() + 20 * 60 * 60 * 1000).toISOString();
+        await admin.from("contas_comandos").insert({
+          conta_id: contaId,
+          kind: "aquecer",
+          payload: { dia: dia + 1 },
+          status: "pendente",
+          disponivel_em: disponivel,
+        });
+      }
+      break;
+    }
+    case "excluir": {
+      await admin.from("contas").update({ status: "falha", erro: "excluida", atualizado_em: now }).eq("id", contaId);
+      break;
     }
   }
 }
@@ -256,42 +347,55 @@ async function advanceContaStatus(
 
 export async function submitResult(
   comandoId: string,
-  body: { status: "done" | "falha" | "aguardando_humano"; erro?: string; dados?: Record<string, unknown> },
+  body: { status: "done" | "falha" | "aguardando_humano"; erro?: string; dados?: Record<string, unknown>; aguardando?: string; print_url?: string },
 ): Promise<NextResponse> {
   const admin = getSupabaseAdmin();
 
   const { data: cmd } = await admin
     .from("contas_comandos")
-    .select("id, status, conta_id, kind")
+    .select("id, status, conta_id, kind, payload")
     .eq("id", comandoId)
     .single();
 
-  if (!cmd) return NextResponse.json({ error: "Comando não encontrado" }, { status: 404 });
+  if (!cmd) return NextResponse.json({ error: "Comando nao encontrado" }, { status: 404 });
   if (cmd.status !== "rodando" && cmd.status !== "aguardando_humano") {
-    return NextResponse.json({ error: "Comando não está em execução" }, { status: 409 });
+    return NextResponse.json({ error: "Comando nao esta em execucao" }, { status: 409 });
   }
 
   const resultado = { erro: body.erro ?? null, ...(body.dados ?? {}) };
+
+  if (body.status === "aguardando_humano") {
+    await admin
+      .from("contas_comandos")
+      .update({
+        status: "aguardando_humano",
+        aguardando: body.aguardando ?? null,
+        resultado: { ...resultado, print_url: body.print_url ?? null },
+      })
+      .eq("id", comandoId);
+    return NextResponse.json({ ok: true });
+  }
+
   await admin
     .from("contas_comandos")
-    .update({ status: body.status, resultado })
+    .update({ status: body.status, resultado, aguardando: null, resposta: null })
     .eq("id", comandoId);
 
   if (body.status === "done" || body.status === "falha") {
-    await advanceContaStatus(admin, cmd.conta_id, cmd.kind, body.status, body.erro ?? null);
+    await advanceContaStatus(admin, cmd.conta_id, cmd.kind, body.status, body.erro ?? null, cmd.payload);
   }
 
   if (body.dados?.usuario) {
-    await admin
-      .from("contas")
-      .update({ usuario: body.dados.usuario as string, atualizado_em: new Date().toISOString() })
-      .eq("id", cmd.conta_id);
+    await admin.from("contas").update({ usuario: body.dados.usuario as string, atualizado_em: new Date().toISOString() }).eq("id", cmd.conta_id);
+  }
+  if (body.dados?.email) {
+    await admin.from("contas").update({ email: body.dados.email as string, atualizado_em: new Date().toISOString() }).eq("id", cmd.conta_id);
+  }
+  if (body.dados?.senha_cript) {
+    await admin.from("contas").update({ senha_cript: body.dados.senha_cript as string, atualizado_em: new Date().toISOString() }).eq("id", cmd.conta_id);
   }
   if (body.dados?.perfil_tar_url) {
-    await admin
-      .from("contas")
-      .update({ perfil_tar_url: body.dados.perfil_tar_url as string, atualizado_em: new Date().toISOString() })
-      .eq("id", cmd.conta_id);
+    await admin.from("contas").update({ perfil_tar_url: body.dados.perfil_tar_url as string, atualizado_em: new Date().toISOString() }).eq("id", cmd.conta_id);
   }
 
   return NextResponse.json({ ok: true });
@@ -299,7 +403,7 @@ export async function submitResult(
 
 export async function submitHumanResponse(
   comandoId: string,
-  body: { tipo: string; valor: string },
+  body: { resposta: string },
 ): Promise<NextResponse> {
   const admin = getSupabaseAdmin();
 
@@ -309,16 +413,15 @@ export async function submitHumanResponse(
     .eq("id", comandoId)
     .single();
 
-  if (!cmd) return NextResponse.json({ error: "Comando não encontrado" }, { status: 404 });
+  if (!cmd) return NextResponse.json({ error: "Comando nao encontrado" }, { status: 404 });
   if (cmd.status !== "aguardando_humano") {
-    return NextResponse.json({ error: "Comando não aguarda resposta humana" }, { status: 409 });
+    return NextResponse.json({ error: "Comando nao aguarda resposta humana" }, { status: 409 });
   }
 
   await admin
     .from("contas_comandos")
     .update({
-      status: "rodando",
-      resultado: { resposta_humana: { tipo: body.tipo, valor: body.valor } },
+      resposta: body.resposta,
       lease_ate: new Date(Date.now() + LEASE_MS).toISOString(),
     })
     .eq("id", comandoId);
@@ -333,12 +436,9 @@ export interface LoteInput {
   modelo_id: string;
   quantidade: number;
   user_id: string;
-}
-
-export interface LoteValidation {
-  ok: boolean;
-  error?: string;
-  field?: string;
+  portal_url: string;
+  oauth_link: string;
+  codigos_portal: string[];
 }
 
 export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: true; lote_id: string } | { ok: false; error: string; field: string }> {
@@ -348,13 +448,25 @@ export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: tru
     return { ok: false, error: "Quantidade deve ser entre 1 e 12", field: "quantidade" };
   }
 
+  if (!input.portal_url) {
+    return { ok: false, error: "URL do portal obrigatoria", field: "portal_url" };
+  }
+
+  if (!input.oauth_link) {
+    return { ok: false, error: "Link OAuth obrigatorio", field: "oauth_link" };
+  }
+
+  if (!input.codigos_portal || input.codigos_portal.length !== input.quantidade) {
+    return { ok: false, error: `codigos_portal deve ter exatamente ${input.quantidade} codigos (recebeu ${input.codigos_portal?.length ?? 0})`, field: "codigos_portal" };
+  }
+
   const { data: app } = await admin
     .from("prod_apps_meta")
     .select("id, link_add, contas_conectadas, limite_testers, ativo")
     .eq("id", input.app_id)
     .single();
 
-  if (!app) return { ok: false, error: "App não encontrado", field: "app_id" };
+  if (!app) return { ok: false, error: "App nao encontrado", field: "app_id" };
   if (!app.ativo) return { ok: false, error: "App inativo", field: "app_id" };
 
   const vagas = app.limite_testers - app.contas_conectadas;
@@ -368,7 +480,7 @@ export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: tru
     .eq("id", input.modelo_id)
     .single();
 
-  if (!modelo) return { ok: false, error: "Modelo não encontrado", field: "modelo_id" };
+  if (!modelo) return { ok: false, error: "Modelo nao encontrado", field: "modelo_id" };
   if (!modelo.ativo) return { ok: false, error: "Modelo inativo", field: "modelo_id" };
 
   const { count: midiaLivre } = await admin
@@ -379,7 +491,7 @@ export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: tru
     .eq("estado", "livre");
 
   if ((midiaLivre ?? 0) < input.quantidade) {
-    return { ok: false, error: `Modelo tem apenas ${midiaLivre ?? 0} mídias de perfil livres (precisa de ${input.quantidade})`, field: "modelo_id" };
+    return { ok: false, error: `Modelo tem apenas ${midiaLivre ?? 0} midias de perfil livres (precisa de ${input.quantidade})`, field: "modelo_id" };
   }
 
   const { count: proxiesLivres } = await admin
@@ -399,6 +511,9 @@ export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: tru
       app_id: input.app_id,
       modelo_id: input.modelo_id,
       quantidade: input.quantidade,
+      portal_url: input.portal_url,
+      oauth_link: input.oauth_link,
+      codigos_portal: input.codigos_portal,
       status: "rodando",
     })
     .select("id")
@@ -408,7 +523,6 @@ export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: tru
     return { ok: false, error: loteErr?.message ?? "Erro ao criar lote", field: "lote" };
   }
 
-  // Atribui proxies e cria contas + comandos
   const { data: proxies } = await admin
     .from("contas_proxies")
     .select("id")
@@ -418,11 +532,12 @@ export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: tru
 
   if (!proxies || proxies.length < input.quantidade) {
     await admin.from("contas_lotes").update({ status: "falha" }).eq("id", lote.id);
-    return { ok: false, error: "Proxies foram consumidos entre a validação e a alocação", field: "proxies" };
+    return { ok: false, error: "Proxies foram consumidos entre a validacao e a alocacao", field: "proxies" };
   }
 
   for (let i = 0; i < input.quantidade; i++) {
     const proxyId = proxies[i].id;
+    const codigoPortal = input.codigos_portal[i];
 
     await admin
       .from("contas_proxies")
@@ -437,7 +552,8 @@ export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: tru
         user_id: input.user_id,
         status: "pendente",
         proxy_id: proxyId,
-        link_add: app.link_add,
+        link_add: input.oauth_link,
+        portal_codigo: codigoPortal,
       })
       .select("id")
       .single();
@@ -453,7 +569,7 @@ export async function validateAndCreateLote(input: LoteInput): Promise<{ ok: tru
         .insert({
           conta_id: conta.id,
           kind: "cadastrar",
-          payload: {},
+          payload: { portal_url: input.portal_url, portal_codigo: codigoPortal },
           status: "pendente",
         });
     }

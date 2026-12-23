@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Scale Master Agent",
+  "version": "0.1.0",
+  "description": "Extensao auxiliar do agente-local Scale Master",
+  "permissions": [],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

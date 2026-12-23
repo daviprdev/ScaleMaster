@@ -42,12 +42,15 @@ export class Sync {
     const tarefas = this.supervisor.estadoDasTarefas();
     const cap = this.capacidade();
 
+    const extra = this.supervisor.capacidadeExtra();
+
     const corpo = {
       agente_id: this.agenteId,
-      versao: "0.1.0",
+      versao: "0.2.0",
       slots: this.slots,
       capacidade: cap,
       tarefas,
+      ...extra,
     };
 
     try {

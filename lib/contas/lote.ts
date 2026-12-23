@@ -69,8 +69,13 @@ export function contarStatus(contas: ContaResumo[]) {
     switch (c.status) {
       case "cadastrando":
       case "perfil":
-      case "conectando":
+      case "convidando":
+      case "aceitando":
+      case "oauth":
       case "aquecendo":
+        counts.rodando++;
+        break;
+      case "aguardando_aceite":
         counts.rodando++;
         break;
       case "cadastrada":

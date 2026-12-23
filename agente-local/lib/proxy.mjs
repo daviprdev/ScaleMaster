@@ -3,7 +3,7 @@
  *
  * 1. ipinfo.io/json: IP visível, rejeita se org contém "hosting"
  * 2. Instagram.com: rejeita 429 e checkpoint na home
- * 3. Reprovou: marca queimado no SaaS, pede proxy novo, máximo 3 tentativas
+ * 3. ALERTA_ROBO e checkpoint: 2 retries com nova proxy (PROXY_QUEIMADO), depois falha
  */
 import { log } from "../sync.mjs";
 
@@ -22,8 +22,16 @@ export async function healthCheck(page, { contaId, saasUrl, saasToken }) {
 
     log(`[proxy] ${contaId.slice(0, 8)} tentativa ${tentativa}/${MAX_PROXY_RETRIES}: ${resultado.erro}`);
 
+    if (resultado.erro?.includes("ALERTA_ROBO") || resultado.erro?.includes("checkpoint")) {
+      if (tentativa < MAX_PROXY_RETRIES) {
+        log(`[proxy] ${contaId.slice(0, 8)} PROXY_QUEIMADO, tentando nova proxy...`);
+        await reportarProxyQueimada(contaId, resultado.erro, { saasUrl, saasToken });
+        await sleep(3000);
+        continue;
+      }
+    }
+
     if (tentativa < MAX_PROXY_RETRIES) {
-      // marca queimado e espera proxy novo — a ser implementado quando o SaaS tiver a rota
       await sleep(2000);
     }
   }
@@ -32,9 +40,8 @@ export async function healthCheck(page, { contaId, saasUrl, saasToken }) {
 }
 
 async function verificarProxy(page) {
-  // 1. ipinfo.io
   try {
-    const res = await page.goto("https://ipinfo.io/json", { waitUntil: "domcontentloaded", timeout: IPINFO_TIMEOUT });
+    await page.goto("https://ipinfo.io/json", { waitUntil: "domcontentloaded", timeout: IPINFO_TIMEOUT });
     const body = await page.evaluate(() => {
       try { return JSON.parse(document.body.innerText); } catch { return null; }
     });
@@ -48,7 +55,6 @@ async function verificarProxy(page) {
       return { ok: false, erro: `PROXY_QUEIMADO (org: ${body.org})` };
     }
 
-    // 2. Instagram home
     try {
       const igRes = await page.goto("https://www.instagram.com/", { waitUntil: "domcontentloaded", timeout: IG_TIMEOUT });
       const status = igRes?.status() ?? 0;
@@ -58,9 +64,16 @@ async function verificarProxy(page) {
       }
 
       const url = page.url();
-      if (url.includes("/challenge/") || url.includes("/accounts/login/")) {
-        // checkpoint ou redirecionou para login — proxy pode estar comprometida
-        return { ok: false, erro: "PROXY_LEASE_CAIU (checkpoint)" };
+      if (url.includes("/challenge/")) {
+        return { ok: false, erro: "ALERTA_ROBO (checkpoint)" };
+      }
+      if (url.includes("/accounts/login/")) {
+        return { ok: true, ip: body.ip, org: body.org };
+      }
+
+      const texto = await page.evaluate(() => document.body?.innerText ?? "");
+      if (texto.includes("Suspicious") || texto.includes("suspicious")) {
+        return { ok: false, erro: "ALERTA_ROBO (suspicious)" };
       }
 
       return { ok: true, ip: body.ip, org: body.org };
@@ -69,6 +82,22 @@ async function verificarProxy(page) {
     }
   } catch (e) {
     return { ok: false, erro: `PROXY_SEM_SAIDA (ipinfo timeout: ${e.message})` };
+  }
+}
+
+async function reportarProxyQueimada(contaId, erro, { saasUrl, saasToken }) {
+  try {
+    await fetch(`${saasUrl}/api/contas/agente/proxy-queimada`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${saasToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ conta_id: contaId, erro }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // falha silenciosa
   }
 }
 

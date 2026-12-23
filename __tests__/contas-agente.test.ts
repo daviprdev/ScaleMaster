@@ -184,11 +184,19 @@ describe("processSync — lease e expiração", () => {
 describe("validateAndCreateLote", () => {
   beforeEach(resetMocks);
 
+  const baseLote = {
+    app_id: "app-1",
+    modelo_id: "mod-1",
+    quantidade: 6,
+    user_id: "user-1",
+    portal_url: "https://portal.example.com",
+    oauth_link: "https://scalemaster.tech/add/tok",
+    codigos_portal: ["c1", "c2", "c3", "c4", "c5", "c6"],
+  };
+
   it("rejeita quantidade > 12", async () => {
     const { validateAndCreateLote } = await import("../lib/contas/agente");
-    const r = await validateAndCreateLote({
-      app_id: "app-1", modelo_id: "mod-1", quantidade: 13, user_id: "user-1",
-    });
+    const r = await validateAndCreateLote({ ...baseLote, quantidade: 13 });
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.field).toBe("quantidade");
@@ -197,25 +205,29 @@ describe("validateAndCreateLote", () => {
 
   it("rejeita quantidade < 1", async () => {
     const { validateAndCreateLote } = await import("../lib/contas/agente");
-    const r = await validateAndCreateLote({
-      app_id: "app-1", modelo_id: "mod-1", quantidade: 0, user_id: "user-1",
-    });
+    const r = await validateAndCreateLote({ ...baseLote, quantidade: 0 });
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.field).toBe("quantidade");
     }
   });
 
+  it("rejeita codigos_portal com contagem diferente da quantidade", async () => {
+    const { validateAndCreateLote } = await import("../lib/contas/agente");
+    const r = await validateAndCreateLote({ ...baseLote, codigos_portal: ["c1", "c2"] });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.field).toBe("codigos_portal");
+    }
+  });
+
   it("rejeita quando vagas do app são insuficientes", async () => {
-    // App com 24 de 25 usadas, pedindo 2
     mockTables["prod_apps_meta"] = mockChain([], {
       id: "app-1", link_add: "https://scalemaster.tech/add/tok",
       contas_conectadas: 24, limite_testers: 25, ativo: true,
     });
     const { validateAndCreateLote } = await import("../lib/contas/agente");
-    const r = await validateAndCreateLote({
-      app_id: "app-1", modelo_id: "mod-1", quantidade: 2, user_id: "user-1",
-    });
+    const r = await validateAndCreateLote({ ...baseLote, quantidade: 2, codigos_portal: ["c1", "c2"] });
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.field).toBe("app_id");
@@ -229,9 +241,7 @@ describe("validateAndCreateLote", () => {
       contas_conectadas: 0, limite_testers: 25, ativo: false,
     });
     const { validateAndCreateLote } = await import("../lib/contas/agente");
-    const r = await validateAndCreateLote({
-      app_id: "app-1", modelo_id: "mod-1", quantidade: 1, user_id: "user-1",
-    });
+    const r = await validateAndCreateLote({ ...baseLote, quantidade: 1, codigos_portal: ["c1"] });
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.field).toBe("app_id");
@@ -249,9 +259,7 @@ describe("validateAndCreateLote", () => {
       return mockTables["contas_proxies"];
     });
     const { validateAndCreateLote } = await import("../lib/contas/agente");
-    const r = await validateAndCreateLote({
-      app_id: "app-1", modelo_id: "mod-1", quantidade: 6, user_id: "user-1",
-    });
+    const r = await validateAndCreateLote(baseLote);
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.field).toBe("proxies");
@@ -289,14 +297,14 @@ describe("submitHumanResponse", () => {
   it("409 se comando não está em aguardando_humano", async () => {
     mockTables["contas_comandos"] = mockChain([], { id: "cmd-1", status: "rodando" });
     const { submitHumanResponse } = await import("../lib/contas/agente");
-    const r = await submitHumanResponse("cmd-1", { tipo: "otp", valor: "123456" });
+    const r = await submitHumanResponse("cmd-1", { resposta: "123456" });
     expect(r.status).toBe(409);
   });
 
   it("retorna ok quando comando aguarda e recebe resposta", async () => {
     mockTables["contas_comandos"] = mockChain([], { id: "cmd-1", status: "aguardando_humano" });
     const { submitHumanResponse } = await import("../lib/contas/agente");
-    const r = await submitHumanResponse("cmd-1", { tipo: "otp", valor: "123456" });
+    const r = await submitHumanResponse("cmd-1", { resposta: "123456" });
     expect(r.status).toBe(200);
     const body = await r.json();
     expect(body.ok).toBe(true);

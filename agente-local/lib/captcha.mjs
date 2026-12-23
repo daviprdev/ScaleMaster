@@ -1,9 +1,8 @@
 /**
- * captcha.mjs — Resolve captcha Arkose (FunCaptcha) via CapSolver ou 2Captcha.
+ * captcha.mjs — Resolve captcha Arkose (FunCaptcha).
  *
- * Prioridade: CAPSOLVER_API_KEY → TWOCAPTCHA_API_KEY.
- * Timeout configurável (default 120s).
- * Retorna token ou null em falha.
+ * Cascata: CapSolver → 2Captcha → manual (aguardando_humano).
+ * Retorna { token, manual: false } ou { token: null, manual: true }.
  */
 import { log } from "../sync.mjs";
 
@@ -14,15 +13,22 @@ export async function resolverCaptcha({ tipo, sitekey, url, timeout = 120_000 })
   const twoCaptchaKey = process.env.TWOCAPTCHA_API_KEY;
 
   if (capsolverKey) {
-    return resolverCapSolver({ tipo, sitekey, url, timeout, apiKey: capsolverKey });
+    const token = await resolverCapSolver({ tipo, sitekey, url, timeout, apiKey: capsolverKey });
+    if (token) return { token, manual: false };
+    log("[captcha] CapSolver falhou, tentando próximo solver");
   }
 
   if (twoCaptchaKey) {
-    return resolver2Captcha({ tipo, sitekey, url, timeout, apiKey: twoCaptchaKey });
+    const token = await resolver2Captcha({ tipo, sitekey, url, timeout, apiKey: twoCaptchaKey });
+    if (token) return { token, manual: false };
+    log("[captcha] 2Captcha falhou, caindo para manual");
   }
 
-  log("[captcha] nenhum solver configurado (CAPSOLVER_API_KEY ou TWOCAPTCHA_API_KEY)");
-  return null;
+  if (!capsolverKey && !twoCaptchaKey) {
+    log("[captcha] nenhum solver configurado, caindo para manual");
+  }
+
+  return { token: null, manual: true };
 }
 
 async function resolverCapSolver({ tipo, sitekey, url, timeout, apiKey }) {
@@ -99,7 +105,6 @@ async function resolver2Captcha({ tipo, sitekey, url, timeout, apiKey }) {
     const reqId = inData.request;
     log(`[captcha] 2Captcha request ${reqId} criado`);
 
-    // esperar 20s antes de pollar
     await new Promise((r) => setTimeout(r, 20_000));
 
     while (Date.now() - inicio < timeout) {

@@ -1,58 +1,43 @@
-# Mapa de Telas — Cadastro Instagram (patchright)
+# Telas do Cadastro Instagram (Mobile Web)
 
-Atualizado com seletores reais após Gate 2.
+## Fluxo real (passos 1–14)
 
-## Fluxo
+### 1. Home (`/`)
+- Botão "Cadastre-se" ou "Sign up" → link para `/accounts/emailsignup/`
 
-```
-home → signup → email → nome → usuario → senha → nascimento → submit → captcha → otp → boas_vindas
-```
+### 2. Signup (`/accounts/emailsignup/`)
+- Campo: "Mobile Number or Email" (name="emailOrPhone")
+- Campo: "Full Name" (name="fullName")
+- Campo: "Username" (name="username")
+- Campo: "Password" (name="password")
+- Botão "Sign up" / "Cadastre-se" (type="submit")
 
-## Telas e Seletores
+### 3. Birthday (`/accounts/birthday/`)
+- Select: Month/Mês (title contém "Month" ou "Mês")
+- Select: Day/Dia (title contém "Day" ou "Dia")
+- Select: Year/Ano (title contém "Year" ou "Ano")
+- Botão "Next" / "Avançar"
 
-### home
-- URL: `https://www.instagram.com/`
-- Botão cadastro: `a[href*="/accounts/emailsignup"]` ou texto "Sign up" / "Cadastre-se"
+### 4. Confirmation Code (tela de OTP)
+- Texto: "Enter the confirmation code" / "código de confirmação"
+- Campo: code input (name="email_confirmation_code" ou "confirmationCode")
+- Botão "Next" / "Confirm" / "Avançar" / "Confirmar"
 
-### signup
-- URL: `https://www.instagram.com/accounts/emailsignup/`
-- Campo e-mail: `input[name="emailOrPhone"]`
-- Campo nome: `input[name="fullName"]`
-- Campo usuário: `input[name="username"]`
-- Campo senha: `input[name="password"]`
-- Botão submit: `button[type="submit"]` ou texto "Sign up" / "Cadastre-se"
+### 5. Captcha (pode aparecer antes ou depois do OTP)
+- iframe com src contendo "funcaptcha" ou "arkoselabs"
+- Sitekey no parâmetro "pkey" ou "public_key" da URL do iframe
 
-### nascimento
-- Select mês: `select[title*="Month"]` / `select[title*="Mês"]`
-- Select dia: `select[title*="Day"]` / `select[title*="Dia"]`
-- Select ano: `select[title*="Year"]` / `select[title*="Ano"]`
-- Botão avançar: texto "Next" / "Avançar"
+### 6. Challenge / ALERTA_ROBO
+- URL contém "/challenge/"
+- Texto: "Suspicious", "suspicious", "We detected an unusual login"
+- Decisão: 2 retries com nova proxy, depois falha
 
-### captcha
-- Iframe Arkose: `iframe[src*="funcaptcha"]` / `iframe[src*="arkoselabs"]`
-- Sitekey: query param `pkey` ou `public_key` da URL do iframe
-- Token injetado: `#fc-token` / `input[name='fc-token']`
+### 7. Welcome / Boas-vindas
+- URL não contém "/accounts/" nem "/challenge/"
+- Conta criada, pronto para configurar perfil
 
-### otp
-- Campo código: `input[name="email_confirmation_code"]` / `input[name="confirmationCode"]` / `input[aria-label*="code"]`
-- Botão confirmar: texto "Next" / "Confirm" / "Avançar" / "Confirmar"
+## Ordem variável
 
-### boas_vindas
-- URL: não contém `/accounts/` nem `/challenge/`
-- Conta criada com sucesso
-
-### bloqueio
-- URL: contém `/challenge/`
-- Texto: "Suspicious" ou "suspicious"
-- Resultado: `ALERTA_ROBO`
-
-### tela_desconhecida
-- Qualquer tela não mapeada
-- Dump salvo em `telas/desconhecida_<passo>_<timestamp>.txt`
-- Resultado: `TELA_DESCONHECIDA`
-
-## Notas
-
-- Seletores podem mudar a qualquer momento — atualizar após cada rodada de Gate
-- O IG alterna entre inglês e português dependendo da proxy/locale
-- Nascimento pode aparecer antes ou depois do submit
+O Instagram pode apresentar as telas 3, 4, 5 em qualquer ordem.
+O fluxo tenta cada uma em sequência e se adapta ao que aparece na tela.
+A tela de nascimento pode vir antes ou depois do submit do formulário principal.

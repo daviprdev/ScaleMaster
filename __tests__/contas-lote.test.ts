@@ -20,8 +20,11 @@ describe("contarStatus", () => {
     const contas: ContaResumo[] = [
       conta("cadastrando"),
       conta("perfil"),
-      conta("conectando"),
+      conta("convidando"),
+      conta("aceitando"),
+      conta("oauth"),
       conta("aquecendo"),
+      conta("aguardando_aceite"),
       conta("cadastrada"),
       conta("conectada"),
       conta("pronta"),
@@ -31,12 +34,12 @@ describe("contarStatus", () => {
     ];
 
     const c = contarStatus(contas);
-    expect(c.rodando).toBe(4);
+    expect(c.rodando).toBe(7);
     expect(c.criadas).toBe(1);
     expect(c.conectadas).toBe(2);
     expect(c.falhas).toBe(1);
     expect(c.pendentes).toBe(2);
-    expect(c.total).toBe(10);
+    expect(c.total).toBe(13);
   });
 
   it("retorna zeros para lista vazia", () => {

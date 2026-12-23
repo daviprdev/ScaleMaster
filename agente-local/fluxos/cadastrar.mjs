@@ -1,14 +1,15 @@
 /**
- * fluxos/cadastrar.mjs — Cadastro de conta Instagram via patchright.
+ * fluxos/cadastrar.mjs — Cadastro de conta Instagram via patchright + portal Gmail.
  *
- * Passos: home → signup → email → nome → usuario → senha → nascimento → submit → captcha → otp → boas_vindas
- * Digitação 40–140 ms por char, pausa 1.5–4 s entre campos, mouse move antes do submit.
+ * Fluxo real: senha → nascimento → usuário → nome → portal (código→sessão→gmail)
+ *           → preenche email → submit → OTP pelo portal → captcha (se aparecer) → boas-vindas
+ *
+ * Digitação 40–140 ms por char, pausa 1.5–4 s entre campos.
  */
-import { esperarSeletor, esperarTexto, digitarComAtraso, dumpTela } from "../lib/tela.mjs";
+import { esperarSeletor, digitarComAtraso, dumpTela } from "../lib/tela.mjs";
 import { registrarEvento } from "../lib/evento.mjs";
 import { resolverCaptcha } from "../lib/captcha.mjs";
-import { obterOtpEmail } from "../lib/email.mjs";
-import { obterOtpSms, comprarNumero, cancelarNumero } from "../lib/sms.mjs";
+import { iniciarSessao, esperarCodigoConfirmacao } from "../lib/portal.mjs";
 import { log } from "../sync.mjs";
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -76,23 +77,33 @@ export async function cadastrar(page, payload, { contaId, saasUrl, saasToken }) 
   const inicio = Date.now();
   const ev = (passo) => registrarEvento({ contaId, passo, ms: Date.now() - inicio, page, saasUrl, saasToken });
 
-  const emailBase = payload.email_base;
-  const emailDomain = payload.email_domain;
-  const useSms = payload.use_sms ?? false;
+  const portalUrl = payload.portal_url;
+  const portalCodigo = payload.portal_codigo;
   const nome = payload.nome ?? "User " + crypto.randomBytes(3).toString("hex");
 
-  // ── home ──────────────────────────────────────────────────
+  if (!portalUrl || !portalCodigo) {
+    return { ok: false, status: "falha", erro: "PORTAL_NAO_CONFIGURADO" };
+  }
+
+  // ── 1. Portal: iniciar sessão e obter Gmail ──────────────
+  const sessao = await iniciarSessao(portalUrl, portalCodigo);
+  if (!sessao) {
+    return { ok: false, status: "falha", erro: "PORTAL_SESSAO_FALHOU" };
+  }
+  const email = sessao.email;
+  await ev("portal_sessao");
+  log(`[cadastrar] portal sessão ok, gmail: ${email}`);
+
+  // ── 2. Home ──────────────────────────────────────────────
   await page.goto("https://www.instagram.com/", { waitUntil: "domcontentloaded", timeout: 30_000 });
   await ev("home");
   await pausa();
 
-  // ── signup ────────────────────────────────────────────────
-  // decisão: o botão de cadastro pode ser "Sign up" ou "Cadastre-se"
+  // ── 3. Signup ────────────────────────────────────────────
   let signupBtn = null;
   try {
     signupBtn = await page.waitForSelector('a[href*="/accounts/emailsignup"]', { timeout: 10_000 });
   } catch {
-    // tentar alternativa
     try {
       signupBtn = await page.waitForSelector('text="Sign up"', { timeout: 5_000 });
     } catch {
@@ -105,83 +116,89 @@ export async function cadastrar(page, payload, { contaId, saasUrl, saasToken }) 
   await ev("signup");
   await pausa();
 
-  // ── email ─────────────────────────────────────────────────
-  const emailTag = crypto.randomBytes(4).toString("hex");
-  const email = emailBase ? `${emailBase}+${emailTag}@${emailDomain}` : `${emailTag}@${emailDomain}`;
+  // ── 4. Senha ─────────────────────────────────────────────
+  const senha = payload.senha ?? gerarSenha();
+  const senhaInput = await esperarSeletor(page, 'input[name="password"]');
+  if (senhaInput) {
+    await digitarComAtraso(page, 'input[name="password"]', senha);
+    await ev("senha");
+    await pausa();
+  }
 
-  // decisão: seletor do campo de e-mail
-  const emailInput = await esperarSeletor(page, 'input[name="emailOrPhone"]');
-  await moverMouse(page);
-  await digitarComAtraso(page, 'input[name="emailOrPhone"]', useSms ? "" : email);
-  await ev("email");
-  await pausa();
+  // ── 5. Nascimento (pode aparecer aqui ou depois do submit) ──
+  const nasc = gerarNascimento();
+  let nascimentoPreenchido = false;
+  try {
+    const mesSelect = await page.waitForSelector('select[title*="Month"], select[title*="Mês"]', { timeout: 5_000 });
+    if (mesSelect) {
+      await mesSelect.selectOption({ index: nasc.mes });
+      const diaSelect = await page.waitForSelector('select[title*="Day"], select[title*="Dia"]', { timeout: 3_000 });
+      await diaSelect.selectOption(String(nasc.dia));
+      const anoSelect = await page.waitForSelector('select[title*="Year"], select[title*="Ano"]', { timeout: 3_000 });
+      await anoSelect.selectOption(String(nasc.ano));
+      nascimentoPreenchido = true;
+      await ev("nascimento");
+      await pausa();
 
-  // ── nome ──────────────────────────────────────────────────
-  const nomeInput = await esperarSeletor(page, 'input[name="fullName"]');
-  await digitarComAtraso(page, 'input[name="fullName"]', nome);
-  await ev("nome");
-  await pausa();
+      try {
+        const nextBtn = await page.waitForSelector('button:has-text("Next"), button:has-text("Avançar")', { timeout: 5_000 });
+        await nextBtn.click();
+        await new Promise((r) => setTimeout(r, 3_000));
+      } catch {
+        // auto-avança
+      }
+    }
+  } catch {
+    // nascimento pode aparecer depois
+  }
 
-  // ── usuario ───────────────────────────────────────────────
+  // ── 6. Usuário ───────────────────────────────────────────
   let usuario = null;
   for (let tentativa = 0; tentativa < MAX_TENTATIVAS_USUARIO; tentativa++) {
     usuario = payload.usuario ?? gerarUsuario();
     const userInput = await esperarSeletor(page, 'input[name="username"]');
-    await userInput.fill("");
-    await digitarComAtraso(page, 'input[name="username"]', usuario);
-    await pausa();
+    if (userInput) {
+      await userInput.fill("");
+      await digitarComAtraso(page, 'input[name="username"]', usuario);
+      await pausa();
 
-    // verificar se deu CADASTRO_USUARIO_OCUPADO
-    const bodyText = await page.evaluate(() => document.body?.innerText ?? "");
-    if (
-      bodyText.includes("isn't available") ||
-      bodyText.includes("não está disponível") ||
-      bodyText.includes("already taken")
-    ) {
-      log(`[cadastrar] usuário "${usuario}" ocupado, tentativa ${tentativa + 1}/${MAX_TENTATIVAS_USUARIO}`);
-      payload.usuario = null;
-      continue;
+      const bodyText = await page.evaluate(() => document.body?.innerText ?? "");
+      if (
+        bodyText.includes("isn't available") ||
+        bodyText.includes("não está disponível") ||
+        bodyText.includes("already taken")
+      ) {
+        log(`[cadastrar] usuário "${usuario}" ocupado, tentativa ${tentativa + 1}/${MAX_TENTATIVAS_USUARIO}`);
+        payload.usuario = null;
+        continue;
+      }
     }
     break;
   }
   await ev("usuario");
 
-  // ── senha ─────────────────────────────────────────────────
-  const senha = payload.senha ?? gerarSenha();
-  await digitarComAtraso(page, 'input[name="password"]', senha);
-  await ev("senha");
-  await pausa();
-
-  // ── nascimento ────────────────────────────────────────────
-  const nasc = gerarNascimento();
-
-  // decisão: o IG pode pedir nascimento antes ou depois do submit
-  try {
-    await page.waitForSelector('select[title*="Month"], select[title*="Mês"]', { timeout: 5_000 });
-
-    // selects de mês, dia, ano
-    const mesSelect = await page.waitForSelector('select[title*="Month"], select[title*="Mês"]', { timeout: 3_000 });
-    await mesSelect.selectOption({ index: nasc.mes });
-
-    const diaSelect = await page.waitForSelector('select[title*="Day"], select[title*="Dia"]', { timeout: 3_000 });
-    await diaSelect.selectOption(String(nasc.dia));
-
-    const anoSelect = await page.waitForSelector('select[title*="Year"], select[title*="Ano"]', { timeout: 3_000 });
-    await anoSelect.selectOption(String(nasc.ano));
-
-    await ev("nascimento");
+  // ── 7. Nome ──────────────────────────────────────────────
+  const nomeInput = await esperarSeletor(page, 'input[name="fullName"]');
+  if (nomeInput) {
+    await digitarComAtraso(page, 'input[name="fullName"]', nome);
+    await ev("nome");
     await pausa();
-  } catch {
-    // nascimento pode aparecer depois
-    log("[cadastrar] nascimento não encontrado agora, tentando após submit");
   }
 
-  // ── submit ────────────────────────────────────────────────
+  // ── 8. Email (do portal) ─────────────────────────────────
+  const emailInput = await esperarSeletor(page, 'input[name="emailOrPhone"]');
+  if (emailInput) {
+    await moverMouse(page);
+    await digitarComAtraso(page, 'input[name="emailOrPhone"]', email);
+    await ev("email");
+    await pausa();
+  }
+
+  // ── 9. Submit ────────────────────────────────────────────
   await moverMouse(page);
   await scrollAleatorio(page);
   await pausa();
 
-  // decisão: botão de submit pode ser "Sign up" ou "Cadastre-se" ou type=submit
   let submitBtn = null;
   try {
     submitBtn = await page.waitForSelector('button[type="submit"]', { timeout: 5_000 });
@@ -190,37 +207,35 @@ export async function cadastrar(page, payload, { contaId, saasUrl, saasToken }) 
   }
   await submitBtn.click();
   await ev("submit");
-
-  // esperar próxima tela (nascimento ou captcha ou OTP)
   await new Promise((r) => setTimeout(r, 3_000));
 
-  // nascimento pós-submit
-  try {
-    const mesPost = await page.waitForSelector('select[title*="Month"], select[title*="Mês"]', { timeout: 5_000 });
-    if (mesPost) {
-      await mesPost.selectOption({ index: nasc.mes });
-      const diaPost = await page.waitForSelector('select[title*="Day"], select[title*="Dia"]', { timeout: 3_000 });
-      await diaPost.selectOption(String(nasc.dia));
-      const anoPost = await page.waitForSelector('select[title*="Year"], select[title*="Ano"]', { timeout: 3_000 });
-      await anoPost.selectOption(String(nasc.ano));
-      await ev("nascimento");
-      await pausa();
+  // ── 10. Nascimento pós-submit (se não preencheu antes) ───
+  if (!nascimentoPreenchido) {
+    try {
+      const mesPost = await page.waitForSelector('select[title*="Month"], select[title*="Mês"]', { timeout: 5_000 });
+      if (mesPost) {
+        await mesPost.selectOption({ index: nasc.mes });
+        const diaPost = await page.waitForSelector('select[title*="Day"], select[title*="Dia"]', { timeout: 3_000 });
+        await diaPost.selectOption(String(nasc.dia));
+        const anoPost = await page.waitForSelector('select[title*="Year"], select[title*="Ano"]', { timeout: 3_000 });
+        await anoPost.selectOption(String(nasc.ano));
+        await ev("nascimento");
+        await pausa();
 
-      // botão Next/Avançar
-      try {
-        const nextBtn = await page.waitForSelector('button:has-text("Next"), button:has-text("Avançar")', { timeout: 5_000 });
-        await nextBtn.click();
-        await new Promise((r) => setTimeout(r, 3_000));
-      } catch {
-        // sem botão next = auto-avança
+        try {
+          const nextBtn = await page.waitForSelector('button:has-text("Next"), button:has-text("Avançar")', { timeout: 5_000 });
+          await nextBtn.click();
+          await new Promise((r) => setTimeout(r, 3_000));
+        } catch {
+          // auto-avança
+        }
       }
+    } catch {
+      // sem nascimento pós-submit
     }
-  } catch {
-    // nascimento já foi preenchido antes
   }
 
-  // ── captcha ───────────────────────────────────────────────
-  let captchaResolvido = false;
+  // ── 11. Captcha ──────────────────────────────────────────
   try {
     const arkose = await page.waitForSelector('iframe[src*="funcaptcha"], iframe[src*="arkoselabs"]', { timeout: 8_000 });
     if (arkose) {
@@ -235,47 +250,46 @@ export async function cadastrar(page, payload, { contaId, saasUrl, saasToken }) 
       });
 
       if (sitekey) {
-        const token = await resolverCaptcha({
+        const captchaResult = await resolverCaptcha({
           tipo: "funcaptcha",
           sitekey,
           url: page.url(),
           timeout: 120_000,
         });
 
-        if (token) {
+        if (captchaResult.token) {
           await page.evaluate((t) => {
             const el = document.querySelector("#fc-token, input[name='fc-token']");
             if (el) el.value = t;
             if (window.parent && window.parent.postMessage) {
               window.parent.postMessage(JSON.stringify({ event_id: "challenge-complete", payload: { sessionToken: t } }), "*");
             }
-          }, token);
-          captchaResolvido = true;
+          }, captchaResult.token);
           await ev("captcha_resolvido");
           await new Promise((r) => setTimeout(r, 3_000));
+        } else if (captchaResult.manual) {
+          await ev("captcha_manual");
+          return {
+            ok: false,
+            status: "aguardando_humano",
+            aguardando: "captcha",
+            erro: "CAPTCHA_MANUAL",
+            usuario,
+            senha,
+            email,
+          };
+        } else {
+          await ev("captcha_falhou");
+          return { ok: false, status: "falha", erro: "CAPTCHA_FALHOU", usuario, senha, email };
         }
-      }
-
-      if (!captchaResolvido) {
-        await ev("captcha_falhou");
-        return {
-          ok: false,
-          status: "aguardando_humano",
-          erro: "CAPTCHA_MANUAL",
-          usuario,
-          senha,
-          email,
-        };
       }
     }
   } catch {
     // sem captcha — segue
   }
 
-  // ── otp ───────────────────────────────────────────────────
-  let otpNumero = null;
+  // ── 12. OTP pelo portal ──────────────────────────────────
   try {
-    // verificar se pediu código de confirmação
     const bodyAfterSubmit = await page.evaluate(() => document.body?.innerText ?? "");
     if (
       bodyAfterSubmit.includes("confirmation code") ||
@@ -283,45 +297,32 @@ export async function cadastrar(page, payload, { contaId, saasUrl, saasToken }) 
       bodyAfterSubmit.includes("Enter the code")
     ) {
       await ev("otp_pedido");
-      let codigo = null;
 
-      if (useSms) {
-        const num = await comprarNumero();
-        otpNumero = num;
-        codigo = await obterOtpSms(num.id, 180_000);
-        if (!codigo) {
-          await cancelarNumero(num.id);
-          throw new Error("OTP_SMS_TIMEOUT");
-        }
-      } else {
-        codigo = await obterOtpEmail({ email, timeout: 180_000 });
-        if (!codigo) throw new Error("OTP_EMAIL_TIMEOUT");
+      const codigo = await esperarCodigoConfirmacao(portalUrl, sessao.session_id, 180_000);
+      if (!codigo) {
+        return { ok: false, status: "falha", erro: "OTP_PORTAL_TIMEOUT", usuario, senha, email };
       }
 
-      // preencher código
       const otpInput = await esperarSeletor(page, 'input[name="email_confirmation_code"], input[name="confirmationCode"], input[aria-label*="code"], input[aria-label*="código"]');
-      await digitarComAtraso(page, otpInput.toString(), codigo);
-      await pausa();
+      if (otpInput) {
+        await digitarComAtraso(page, otpInput.toString(), codigo);
+        await pausa();
 
-      // confirmar
-      try {
-        const confirmBtn = await page.waitForSelector('button:has-text("Next"), button:has-text("Confirm"), button:has-text("Avançar"), button:has-text("Confirmar")', { timeout: 5_000 });
-        await confirmBtn.click();
-      } catch {
-        await page.keyboard.press("Enter");
+        try {
+          const confirmBtn = await page.waitForSelector('button:has-text("Next"), button:has-text("Confirm"), button:has-text("Avançar"), button:has-text("Confirmar")', { timeout: 5_000 });
+          await confirmBtn.click();
+        } catch {
+          await page.keyboard.press("Enter");
+        }
+        await ev("otp_confirmado");
+        await new Promise((r) => setTimeout(r, 3_000));
       }
-      await ev("otp_confirmado");
-      await new Promise((r) => setTimeout(r, 3_000));
     }
   } catch (e) {
-    if (otpNumero) await cancelarNumero(otpNumero.id).catch(() => {});
-    if (e.message === "OTP_SMS_TIMEOUT" || e.message === "OTP_EMAIL_TIMEOUT") {
-      return { ok: false, status: "falha", erro: e.message, usuario, senha, email };
-    }
-    throw e;
+    return { ok: false, status: "falha", erro: `OTP_ERRO: ${e.message}`, usuario, senha, email };
   }
 
-  // ── boas_vindas / detecção de tela ────────────────────────
+  // ── 13. Detecção de tela final ───────────────────────────
   await new Promise((r) => setTimeout(r, 3_000));
   const urlFinal = page.url();
   const textoFinal = await page.evaluate(() => document.body?.innerText ?? "");
@@ -335,6 +336,7 @@ export async function cadastrar(page, payload, { contaId, saasUrl, saasToken }) 
     return { ok: false, status: "falha", erro: "ALERTA_ROBO", usuario, senha, email };
   }
 
+  // ── 14. Boas-vindas ─────────────────────────────────────
   if (
     urlFinal.includes("instagram.com") &&
     !urlFinal.includes("/accounts/") &&
@@ -345,7 +347,6 @@ export async function cadastrar(page, payload, { contaId, saasUrl, saasToken }) 
     return { ok: true, status: "done", usuario, senha, email, nome };
   }
 
-  // tela desconhecida
   gravarTelaDesconhecida(page, "pos_cadastro", textoFinal);
   await ev("tela_desconhecida");
   return { ok: false, status: "falha", erro: "TELA_DESCONHECIDA", usuario, senha, email };

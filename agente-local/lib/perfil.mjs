@@ -3,15 +3,17 @@
  *
  * Um user-data-dir por conta em ~/.agente-local/perfis/<conta_id>.
  * launchPersistentContext com proxy sticky, timezone/locale/geo, args antivazamento.
- * --disable-gpu, --disable-dev-shm-usage, Xvfb por slot.
+ * Suporta AGENTE_EXTENSAO_DIR para carregar extensão Chrome.
+ * --touch-events=enabled para emulação mobile.
  */
 import { chromium } from "patchright";
 import path from "node:path";
 import os from "node:os";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, existsSync } from "node:fs";
 import { log } from "../sync.mjs";
 
 const PERFIS_DIR = process.env.AGENTE_PERFIS_DIR || path.join(os.homedir(), ".agente-local", "perfis");
+const EXTENSAO_DIR = process.env.AGENTE_EXTENSAO_DIR || "";
 
 export function diretorioPerfil(contaId) {
   return path.join(PERFIS_DIR, contaId);
@@ -34,13 +36,20 @@ export async function abrirPerfil({ contaId, proxy, timezone, locale, geo, displ
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--disable-features=WebRtcHideLocalIpsWithMdns",
-    "--disable-extensions",
     "--disable-component-extensions-with-background-pages",
     "--disable-default-apps",
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows",
+    "--touch-events=enabled",
   ];
+
+  if (EXTENSAO_DIR && existsSync(EXTENSAO_DIR)) {
+    args.push(`--disable-extensions-except=${EXTENSAO_DIR}`);
+    args.push(`--load-extension=${EXTENSAO_DIR}`);
+  } else {
+    args.push("--disable-extensions");
+  }
 
   const env = { ...process.env };
   if (display) env.DISPLAY = display;
@@ -56,6 +65,8 @@ export async function abrirPerfil({ contaId, proxy, timezone, locale, geo, displ
     userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
     env,
     ignoreDefaultArgs: ["--enable-automation"],
+    hasTouch: true,
+    isMobile: true,
   });
 
   if (proxy?.username && proxy?.password) {

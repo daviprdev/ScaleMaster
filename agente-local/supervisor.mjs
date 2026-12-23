@@ -2,9 +2,8 @@
  * supervisor.mjs — Semáforo global, stagger entre disparos, Xvfb por slot,
  * reciclagem de worker a cada 6 contas ou 900 MB, e cleanup de displays.
  *
- * Slots = clamp(vCPU/2, 1, 12), default 6.
- * Stagger de 240–300 s (AGENTE_INTERVALO_MS) entre disparos.
- * Worker reciclado a cada 6 contas ou ao passar de 900 MB RSS.
+ * Slots em aguardando_humano NÃO são reciclados nem contados como livres.
+ * capacidade reporta em_espera para o SaaS.
  */
 import os from "node:os";
 import { execSync, spawn } from "node:child_process";
@@ -42,12 +41,23 @@ export class Supervisor {
       passo: t.passo ?? null,
       erro: t.erro ?? null,
       ms: t.ms ?? null,
+      aguardando: t.aguardando ?? null,
+      print_url: t.resultado?.print_url ?? null,
     }));
+  }
+
+  contarEmEspera() {
+    return [...this.ativas.values()].filter((t) => t.status === "aguardando_humano").length;
   }
 
   slotsLivres() {
     const rodando = [...this.ativas.values()].filter((t) => t.status === "rodando").length;
-    return Math.max(0, this.slots - rodando);
+    const emEspera = this.contarEmEspera();
+    return Math.max(0, this.slots - rodando - emEspera);
+  }
+
+  capacidadeExtra() {
+    return { em_espera: this.contarEmEspera() };
   }
 
   despachar(cmd) {
@@ -63,6 +73,8 @@ export class Supervisor {
       passo: null,
       erro: null,
       ms: null,
+      aguardando: null,
+      resultado: null,
       inicio: Date.now(),
     };
     this.ativas.set(cmd.id, tarefa);
@@ -71,7 +83,6 @@ export class Supervisor {
   }
 
   async agendarExecucao(tarefa) {
-    // stagger entre disparos
     const agora = Date.now();
     const falta = this.proximoDisparo - agora;
     if (falta > 0) {
@@ -90,7 +101,9 @@ export class Supervisor {
 
       await this.onComando(tarefa, { display, slot });
 
-      tarefa.status = "done";
+      if (tarefa.status !== "aguardando_humano") {
+        tarefa.status = "done";
+      }
       tarefa.ms = Date.now() - tarefa.inicio;
     } catch (e) {
       tarefa.status = "falha";
@@ -98,14 +111,23 @@ export class Supervisor {
       tarefa.ms = Date.now() - tarefa.inicio;
       log(`Falha em ${tarefa.kind} ${tarefa.conta_id.slice(0, 8)}: ${e.message}`);
     } finally {
-      this.pararXvfb(display, slot);
+      if (tarefa.status !== "aguardando_humano") {
+        this.pararXvfb(display, slot);
+        this.ativas.delete(tarefa.id);
+      }
       this.contasTotal += 1;
 
-      // reciclagem por contagem
       if (this.contasTotal % CONTAS_POR_RECICLAGEM === 0) {
         log(`Reciclagem: ${this.contasTotal} contas processadas`);
         this.forcarGc();
       }
+    }
+  }
+
+  finalizarEspera(tarefaId) {
+    const tarefa = this.ativas.get(tarefaId);
+    if (tarefa) {
+      this.ativas.delete(tarefaId);
     }
   }
 

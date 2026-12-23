@@ -9,16 +9,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const { id } = await params;
 
-  let body: { tipo: string; valor: string };
+  let body: { resposta?: string };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
 
-  if (!body.tipo || !body.valor) {
-    return NextResponse.json({ error: "Campos obrigatórios: tipo, valor" }, { status: 400 });
+  if (!body.resposta) {
+    return NextResponse.json({ error: "Campo obrigatório: resposta" }, { status: 400 });
   }
 
-  return submitHumanResponse(id, body);
+  return submitHumanResponse(id, { resposta: body.resposta });
 }

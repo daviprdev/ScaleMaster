@@ -8,14 +8,23 @@ interface NovoLoteFormProps {
   apps: { id: string; app_name: string; modo: string; contas_conectadas: number; limite_testers: number }[];
   modelos: { id: string; nome: string }[];
   proxiesLivres: number;
-  onSubmit: (data: { app_id: string; modelo_id: string; quantidade: number; modo: string }) => Promise<void>;
+  onSubmit: (data: {
+    app_id: string;
+    modelo_id: string;
+    quantidade: number;
+    portal_url: string;
+    oauth_link: string;
+    codigos_portal: string[];
+  }) => Promise<void>;
 }
 
 export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLoteFormProps) {
   const [appId, setAppId] = useState("");
   const [modeloId, setModeloId] = useState("");
   const [quantidade, setQuantidade] = useState(6);
-  const [modo, setModo] = useState("completo");
+  const [portalUrl, setPortalUrl] = useState("");
+  const [oauthLink, setOauthLink] = useState("");
+  const [codigosText, setCodigosText] = useState("");
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState("");
 
@@ -23,6 +32,11 @@ export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLot
   const vagas = appSelecionado
     ? appSelecionado.limite_testers - appSelecionado.contas_conectadas
     : 0;
+
+  const codigosParsed = codigosText
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,7 +47,7 @@ export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLot
       return;
     }
     if (quantidade < 1 || quantidade > 12) {
-      setErro("Quantidade: 1–12.");
+      setErro("Quantidade: 1-12.");
       return;
     }
     if (quantidade > vagas) {
@@ -44,10 +58,30 @@ export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLot
       setErro(`${proxiesLivres} proxies livres. Reduza ou adicione proxies.`);
       return;
     }
+    if (!portalUrl) {
+      setErro("URL do portal obrigatoria.");
+      return;
+    }
+    if (!oauthLink) {
+      setErro("Link OAuth obrigatorio.");
+      return;
+    }
+    if (codigosParsed.length !== quantidade) {
+      setErro(`Codigos do portal: precisa de ${quantidade}, tem ${codigosParsed.length}. Um por linha.`);
+      return;
+    }
 
     setLoading(true);
     try {
-      await onSubmit({ app_id: appId, modelo_id: modeloId, quantidade, modo });
+      await onSubmit({
+        app_id: appId,
+        modelo_id: modeloId,
+        quantidade,
+        portal_url: portalUrl,
+        oauth_link: oauthLink,
+        codigos_portal: codigosParsed,
+      });
+      setCodigosText("");
     } catch (err: any) {
       setErro(err.message ?? "Erro ao criar lote");
     } finally {
@@ -107,7 +141,7 @@ export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLot
         <div>
           <label className="text-xs text-ink-2 block mb-1">Quantidade</label>
           <div className="flex gap-2">
-            {[6, 12].map((n) => (
+            {[3, 6, 12].map((n) => (
               <button
                 key={n}
                 type="button"
@@ -128,18 +162,53 @@ export function NovoLoteForm({ apps, modelos, proxiesLivres, onSubmit }: NovoLot
           </div>
         </div>
 
-        {/* Modo */}
+        {/* Portal URL */}
         <div>
-          <label className="text-xs text-ink-2 block mb-1">Modo</label>
-          <select
-            value={modo}
-            onChange={(e) => setModo(e.target.value)}
-            className="w-full bg-ink/5 border border-ink/10 rounded px-3 py-2 text-sm text-ink"
-          >
-            <option value="completo">Completo (cadastro + perfil + vincular)</option>
-            <option value="cadastro">Só cadastro</option>
-            <option value="perfil_e_vincular">Perfil e vincular</option>
-          </select>
+          <label className="text-xs text-ink-2 block mb-1">URL do Portal</label>
+          <input
+            type="url"
+            value={portalUrl}
+            onChange={(e) => setPortalUrl(e.target.value)}
+            placeholder="https://portal.example.com"
+            className="w-full bg-ink/5 border border-ink/10 rounded px-3 py-2 text-sm text-ink placeholder:text-ink-2/50"
+          />
+        </div>
+
+        {/* OAuth Link */}
+        <div>
+          <label className="text-xs text-ink-2 block mb-1">Link OAuth</label>
+          <input
+            type="url"
+            value={oauthLink}
+            onChange={(e) => setOauthLink(e.target.value)}
+            placeholder="https://scalemaster.tech/add/..."
+            className="w-full bg-ink/5 border border-ink/10 rounded px-3 py-2 text-sm text-ink placeholder:text-ink-2/50"
+          />
+        </div>
+
+        {/* Codigos Portal */}
+        <div>
+          <label className="text-xs text-ink-2 block mb-1">
+            Codigos do Portal (1 por linha, {quantidade} total)
+          </label>
+          <textarea
+            value={codigosText}
+            onChange={(e) => setCodigosText(e.target.value)}
+            rows={Math.min(quantidade, 6)}
+            placeholder={`codigo1\ncodigo2\ncodigo3`}
+            className="w-full bg-ink/5 border border-ink/10 rounded px-3 py-2 text-sm text-ink font-mono placeholder:text-ink-2/50"
+          />
+          <div className="mt-1 text-xs text-ink-2">
+            {codigosParsed.length}/{quantidade} codigos
+            {codigosParsed.length === quantidade && (
+              <span className="ml-2 text-green-400">OK</span>
+            )}
+            {codigosParsed.length !== quantidade && codigosParsed.length > 0 && (
+              <span className="ml-2 text-yellow-400">
+                {codigosParsed.length < quantidade ? "faltam" : "sobrando"}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
