@@ -386,11 +386,27 @@ export async function POST(req: NextRequest) {
     // legenda do pool no personalizado. Vídeo que entrar depois na pasta com
     // legenda acima do limite fica de fora da fila (aparece na aba Fila).
     const usage = computeGlobalUsage(postedCount);
+    let ownAvg: Map<string, number> | undefined;
+    if (priorityStrategy === "views") {
+      try {
+        const rows = await fetchAllRows<{ video_id: string; avg_views: number | string }>((from, to) =>
+          admin
+            .rpc("fila_medias_da_pasta", { p_user_id: user.id, p_folder_id: folder_id })
+            .order("video_id", { ascending: true })
+            .range(from, to),
+        );
+        ownAvg = new Map(rows.map((r) => [r.video_id, Number(r.avg_views)]));
+      } catch (e) {
+        console.error(`[distribute] médias da pasta: ${(e as Error).message}`);
+        return NextResponse.json({ error: `Falha ao ler as views dos vídeos. Confira se ${AUTO_SQL_FILE} foi aplicado.` }, { status: 503 });
+      }
+    }
     const sequence = rankSequence(
       allVideos.map((v) => ({ id: v.id, views: v.views ?? 0, public_url: v.public_url, caption: v.caption })),
       priorityStrategy,
       usage,
       idempotencyKey,
+      ownAvg,
     ).slice(0, maxVideos);
     const toCheck = captionMode === "original"
       ? sequence.map((v) => ({ label: `vídeo ${v.id.slice(0, 8)}`, original: v.caption, custom: "" }))

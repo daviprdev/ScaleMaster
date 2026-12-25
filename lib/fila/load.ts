@@ -31,7 +31,7 @@ import {
   type QueueLoop,
 } from "./account-queues";
 import { aggregateFila, type FilaPost, type FilaVideoInput } from "./stats";
-import { MATURE_HOURS, isCut, judgeVideo, queueIntervalMs } from "./auto";
+import { compareQueue, MATURE_HOURS, isCut, judgeVideo, testPosts, queueIntervalMs } from "./auto";
 import { captionFor, loadAutoVideos, loadMemberAccounts, type AutoCampaign } from "./auto-run";
 import type {
   AutoQueueItem,
@@ -249,6 +249,7 @@ export async function loadAutoQueue(
   const videoById = new Map(videos.map((v) => [v.id, v]));
 
   const out: AutoVideo[] = [];
+  const sequence = new Map(rows.map((r) => [r.video_id, r.position]));
   for (const r of rows) {
     const video = videoById.get(r.video_id);
     // Saiu da pasta: não é mais desta fila.
@@ -257,15 +258,18 @@ export async function loadAutoQueue(
     const judgement = judgeVideo(
       { maturePosts: countedPosts, matureViews: Number(r.mature_views) },
       campaign.min_views,
+      accountCount,
     );
     const base = {
       id: r.video_id,
       publicUrl: video.public_url ?? null,
       caption: captionPreview(video.caption),
-      position: r.position + 1,
+      position: null,
       posts: Number(r.posts),
       views: Number(r.views),
       countedPosts,
+      testedPosts: Number(r.test_posts),
+      failing: judgement.verdict === "cut",
       avgViews: judgement.avg,
     };
     if (r.paused_at) out.push({ ...base, state: "off", since: r.paused_at });
@@ -274,6 +278,12 @@ export async function loadAutoQueue(
     else if (!video.public_url || captionFor(campaign, video) === null) out.push({ ...base, state: "blocked", since: null });
     else out.push({ ...base, state: judgement.verdict === "evaluating" ? "evaluating" : "approved", since: null });
   }
+
+  // Mesma ordem do motor: aprovados pela média, depois os em teste, depois quem saiu.
+  const live = (v: AutoVideo) => v.state === "approved" || v.state === "evaluating";
+  const key = (v: AutoVideo) => ({ approved: v.state === "approved", avg: v.avgViews, position: sequence.get(v.id) ?? 0 });
+  out.sort((a, b) => Number(live(b)) - Number(live(a)) || compareQueue(key(a), key(b)));
+  out.forEach((v, i) => { if (live(v)) v.position = i + 1; });
 
   return {
     id: campaign.id,
@@ -285,6 +295,7 @@ export async function loadAutoQueue(
     intervalMinutes: queueIntervalMs(campaign.posts_per_day) / 60_000,
     accountCount,
     matureHours: MATURE_HOURS,
+    testPosts: testPosts(accountCount),
     nextAt: ((nextRes.data ?? []) as { scheduled_at: string }[])[0]?.scheduled_at ?? null,
     videos: out,
   };

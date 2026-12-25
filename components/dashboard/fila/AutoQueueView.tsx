@@ -33,11 +33,11 @@ const posts = (n: number) => (n === 1 ? "1 post" : `${fmtInt(n)} posts`);
 function videoNote(v: AutoVideo, q: AutoQueueResponse): string {
   switch (v.state) {
     case "evaluating":
-      return v.posts
-        ? `Em avaliação: a média sai ${q.matureHours}h depois do post`
-        : "Em avaliação: ainda não postou";
+      if (!v.testedPosts) return "Em teste: ainda não postou";
+      // Cada postagem é medida matureHours depois de publicada.
+      return `Em teste: ${fmtInt(Math.min(v.testedPosts, q.testPosts))} de ${q.testPosts} postagens · ${fmtInt(v.countedPosts)} com views medidas`;
     case "approved":
-      return `Na métrica · média de ${posts(v.countedPosts)}`;
+      return `Aprovado · média de ${posts(v.countedPosts)}`;
     case "cut":
       return `Abaixo de ${fmtInt(q.minViews)} · média de ${posts(v.countedPosts)}${v.since ? ` · saiu ${when(v.since)}` : ""}`;
     case "off":
@@ -55,7 +55,8 @@ function toRow(v: AutoVideo): FilaVideo {
     createdAt: null,
     posts: v.posts,
     views: v.views,
-    avgViews: v.avgViews,
+    // Para baixo: 49,6 com métrica 50 não pode aparecer como 50 num descartado.
+    avgViews: v.avgViews === null ? null : Math.floor(v.avgViews),
     pausedAt: inQueue(v) ? null : (v.since ?? "blocked"),
   };
 }
@@ -128,6 +129,7 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
   }
 
   const active = queue.videos.filter(inQueue);
+  const approved = active.filter((v) => v.state === "approved").length;
   const off = queue.videos.filter((v) => !inQueue(v));
   const shown = tab === "active" ? active : off;
   const typed = metric ?? String(queue.minViews);
@@ -186,6 +188,13 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
         onChange={(v) => setTab(v as "active" | "off")}
       />
 
+      {tab === "active" && active.length > 0 && (
+        <p className="text-sm text-ink-2">
+          {approved === 1 ? "1 aprovado" : `${fmtInt(approved)} aprovados`} e {fmtInt(active.length - approved)} em teste.
+          Cada vídeo é julgado com {queue.testPosts} postagens, {queue.matureHours}h depois de cada uma.
+        </p>
+      )}
+
       {shown.length === 0 ? (
         tab === "active" ? (
           <EmptyState
@@ -206,7 +215,7 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
             <FilaVideoRow
               key={v.id}
               video={toRow(v)}
-              position={v.position}
+              position={v.position ?? undefined}
               note={videoNote(v, queue)}
               offLabel={v.state === "cut" ? "Descartado" : "Desligado"}
               busy={saving === v.id}

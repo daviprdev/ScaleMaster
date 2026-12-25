@@ -476,15 +476,21 @@ export function assignVideos(ctx: PriorityContext): AssignmentResult[] {
 
 /**
  * Sequência fixa da fila automática (lib/fila/auto): a pasta inteira na ordem da
- * estratégia escolhida no Postar. Determinística pela seed.
+ * estratégia escolhida no Postar. Determinística pela seed. Em "views", quem já
+ * tem média nas contas do usuário (ownAvg) vem antes, da maior para a menor; o
+ * resto segue pelas views da origem.
  */
 export function rankSequence(
   candidates: VideoCandidate[],
   strategy: PriorityStrategy,
   globalUsage: Map<string, number>,
   seed: string,
+  ownAvg?: ReadonlyMap<string, number>,
 ): VideoCandidate[] {
-  return buildRankedPool(candidates, strategy, globalUsage, mulberry32(seed));
+  const pool = buildRankedPool(candidates, strategy, globalUsage, mulberry32(seed));
+  if (strategy !== "views" || !ownAvg?.size) return pool;
+  // sort estável: empate e vídeo sem média mantêm a ordem de cima.
+  return pool.sort((a, b) => (ownAvg.get(b.id) ?? -1) - (ownAvg.get(a.id) ?? -1));
 }
 
 /**

@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { MATURE_HOURS, MAX_MIN_VIEWS, parseMinViews } from "@/lib/fila/auto";
+import { MATURE_HOURS, MAX_MIN_VIEWS, TEST_POSTS, parseMinViews, testPosts } from "@/lib/fila/auto";
 import { toDatetimeLocalValue } from "@/lib/datetime-local";
 import { createClient } from "@/lib/supabase/client";
 import { takeHandoff, type IdealQueueHandoff } from "@/lib/queue-insights/handoff";
@@ -998,7 +998,7 @@ function MinViewsField({ value, onChange }: { value: string; onChange: (value: s
       </div>
       <p className="mt-2 text-[11px] text-ink-3 leading-relaxed">
         Vídeo com média de views abaixo disso, entre as contas que postaram, sai da fila sozinho. Igual ou acima, continua.
-        Cada post só vale para a média depois de {MATURE_HOURS}h no ar.
+        Só decide depois de {TEST_POSTS} postagens em contas diferentes (ou uma em cada, se a fila tiver menos), {MATURE_HOURS}h depois de cada uma.
       </p>
     </div>
   );
@@ -2500,7 +2500,9 @@ export default function PostarPage() {
                   </div>
                   <p className="mt-1.5 text-[10px] text-ink-3">
                     {priorityStrategy === "views"
-                      ? "Começa pelos Reels com mais views na origem."
+                      ? isAuto
+                        ? "Começa pelos vídeos com mais views nas suas contas."
+                        : "Começa pelos Reels com mais views na origem."
                       : priorityStrategy === "least_usage"
                       ? "Começa pelos vídeos que as contas escolhidas menos postaram."
                       : "Sorteia a ordem dos vídeos."}
@@ -2634,11 +2636,11 @@ export default function PostarPage() {
                       ) : isAuto ? (
                         <p className="text-xs text-ink-2 leading-relaxed">
                           <span className="text-accent font-semibold">{selectedAccountIds.length}</span> conta{selectedAccountIds.length !== 1 ? "s" : ""} postando{" "}
-                          <span className="text-accent font-semibold">{postsPerDay}</span>x por dia a mesma sequência de{" "}
-                          <span className="text-accent font-semibold">{videosPerAccount}</span> vídeo{videosPerAccount !== 1 ? "s" : ""}, cada uma começando num vídeo diferente.
-                          {" "}A sequência recomeça sozinha
-                          {minViews !== null && <>, só com os vídeos de média <span className="text-ink font-semibold">{minViews.toLocaleString("pt-BR")} views</span> ou mais</>}.
-                          {" "}Uma conta não repete o mesmo vídeo em menos de 24h.
+                          <span className="text-accent font-semibold">{postsPerDay}</span>x por dia, cada uma com um vídeo diferente no mesmo horário.
+                          {" "}Cada um dos <span className="text-accent font-semibold">{videosPerAccount}</span> vídeos é testado com{" "}
+                          <span className="text-ink font-semibold">{testPosts(selectedAccountIds.length)} postagens</span>.
+                          {" "}Depois as contas alternam só entre os aprovados
+                          {minViews !== null && <>, com média de <span className="text-ink font-semibold">{minViews.toLocaleString("pt-BR")} views</span> ou mais</>}.
                         </p>
                       ) : (
                         <p className="text-xs text-ink-2 leading-relaxed">

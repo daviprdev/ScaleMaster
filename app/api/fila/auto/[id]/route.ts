@@ -72,15 +72,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       }
       const now = new Date().toISOString();
       // Média já reprovada (mesmo desligado à mão): sem zerar, sairia de novo na hora.
-      const failed =
-        video.avgViews !== null && video.avgViews < current.minViews;
       const { error } = await admin
         .from("fila_videos")
         .update(
           body.active
             ? {
                 paused_at: null, cut_at: null, cut_avg: null, cut_posts: null,
-                ...(video.state === "cut" || failed ? { count_from: now } : {}),
+                ...(video.state === "cut" || video.failing ? { count_from: now } : {}),
               }
             : { paused_at: now },
         )

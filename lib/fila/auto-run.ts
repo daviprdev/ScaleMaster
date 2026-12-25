@@ -2,8 +2,8 @@
  * Fila automática do Postar — motor (banco). Regras em ./auto e
  * docs/fila-automatica.md.
  *
- * Uma rodada de uma fila: põe os vídeos novos da pasta no fim da sequência,
- * descarta (ou devolve) vídeos pela métrica, tira da frente os posts agendados
+ * Uma rodada de uma fila: põe os vídeos novos da pasta em teste, no fim da
+ * sequência, descarta (ou devolve) vídeos pela métrica, tira da frente os posts agendados
  * de vídeo fora da fila e cria o próximo post de cada conta sem nada em voo —
  * inclusive das contas novas da pasta de contas.
  *
@@ -19,13 +19,16 @@ import { normalizeProcessingMode } from "@/lib/video-processing";
 import { fetchAllRows } from "@/lib/video-history";
 import { findAccountsBusyElsewhere } from "./load";
 import {
+  H,
   MATURE_HOURS,
-  REPOST_GAP_MS,
+  TEST_POSTS,
+  UNREAD_HOURS,
   autoStaggerMs,
   isCut,
   judgeVideo,
   planNextPosts,
   queueIntervalMs,
+  type PlanVideo,
   type VideoUse,
 } from "./auto";
 
@@ -71,6 +74,8 @@ export interface AutoVideoRow {
   views: number | string;
   mature_posts: number | string;
   mature_views: number | string;
+  test_posts: number | string;
+  test_accounts: number | string;
 }
 
 interface AccountClockRow {
@@ -117,9 +122,15 @@ function must<T>(res: { data: T | null; error: { message: string } | null }, wha
 
 /** Sequência da fila com os números de cada vídeo (paginado: a pasta pode passar de 1000). */
 export function loadAutoVideos(admin: SupabaseClient, campaignId: string): Promise<AutoVideoRow[]> {
+  const unreadSince = new Date(Date.now() - UNREAD_HOURS * H).toISOString();
   return fetchAllRows<AutoVideoRow>((from, to) =>
     admin
-      .rpc("fila_auto_videos", { p_campaign_id: campaignId, p_mature_hours: MATURE_HOURS })
+      .rpc("fila_auto_videos", {
+        p_campaign_id: campaignId,
+        p_mature_hours: MATURE_HOURS,
+        p_window: TEST_POSTS,
+        p_unread_since: unreadSince,
+      })
       .order("position", { ascending: true })
       .order("video_id", { ascending: true })
       .range(from, to),
@@ -273,11 +284,12 @@ async function run(
   const accounts = healthy.filter((a) => freshIds.has(a.id) || (enrolled.has(a.id) && a.is_active === true));
 
   // ── Métrica: descarta e devolve vídeos ──
-  const activeIds = new Set<string>();
+  const active = new Map<string, PlanVideo>();
   for (const r of rows) {
     const judgement = judgeVideo(
       { maturePosts: Number(r.mature_posts), matureViews: Number(r.mature_views) },
       campaign.min_views,
+      accounts.length,
     );
     const cut = isCut(judgement, !!r.cut_at);
     if (cut !== !!r.cut_at) {
@@ -296,7 +308,15 @@ async function run(
     }
     const video = videoById.get(r.video_id);
     if (!cut && !r.paused_at && video?.public_url && !video.queue_paused_at && captionFor(campaign, video) !== null) {
-      activeIds.add(r.video_id);
+      active.set(r.video_id, {
+        id: r.video_id,
+        position: r.position,
+        approved: judgement.verdict === "keep",
+        avg: judgement.avg,
+        tested: Number(r.test_posts),
+        testedAccounts: Number(r.test_accounts),
+        countFrom: r.count_from ? Date.parse(r.count_from) : null,
+      });
     }
   }
 
@@ -313,16 +333,17 @@ async function run(
       .range(from, to),
   );
   const stale = pending
-    .filter((p) => !p.video_id || !activeIds.has(p.video_id) || !accountIds.has(p.account_id))
+    .filter((p) => !p.video_id || !active.has(p.video_id) || !accountIds.has(p.account_id))
     .map((p) => p.id);
   for (const ids of chunk(stale, IN_CHUNK)) {
     const { error } = await admin.from("scheduled_posts").delete().in("id", ids).eq("status", "pending").is("creation_id", null);
     if (error) throw new Error(`posts fora da fila: ${error.message}`);
   }
 
-  if (!activeIds.size || !accounts.length) return;
+  if (!active.size || !accounts.length) return;
 
   // ── Próximo post de cada conta ──
+  const intervalMs = queueIntervalMs(campaign.posts_per_day);
   const [clockRes, recent] = await Promise.all([
     admin.rpc("fila_auto_contas", { p_campaign_id: campaign.id }).limit(1000),
     fetchAllRows<{ account_id: string; video_id: string; scheduled_at: string }>((from, to) =>
@@ -332,14 +353,24 @@ async function run(
         .eq("campaign_id", campaign.id)
         .in("status", ["pending", "publishing", "published"])
         .not("video_id", "is", null)
-        .gte("scheduled_at", new Date(now - REPOST_GAP_MS).toISOString())
+        .gte("scheduled_at", new Date(now - intervalMs).toISOString())
         .order("id", { ascending: true })
         .range(from, to),
     ),
   ]);
   const clocks = new Map(must<AccountClockRow[]>(clockRes, "relógio das contas").map((c) => [c.account_id, c]));
 
-  const intervalMs = queueIntervalMs(campaign.posts_per_day);
+  // O que cada conta que vai receber post já postou por esta fila.
+  const due = accounts.filter((a) => Number(clocks.get(a.id)?.inflight ?? 0) === 0).map((a) => a.id);
+  if (!due.length) return;
+  const usedBy = new Map<string, Map<string, number>>();
+  for (const ids of chunk(due, IN_CHUNK)) {
+    const res = await admin.rpc("fila_auto_usos", { p_campaign_id: campaign.id, p_account_ids: ids });
+    for (const r of must<{ account_id: string; used: Record<string, number> }[]>(res, "histórico das contas")) {
+      usedBy.set(r.account_id, new Map(Object.entries(r.used).map(([id, at]) => [id, Number(at)])));
+    }
+  }
+
   const planned = planNextPosts({
     accounts: accounts.map((a) => {
       const c = clocks.get(a.id);
@@ -348,10 +379,10 @@ async function run(
         inflight: Number(c?.inflight ?? 0),
         lastAt: c?.last_at ? Date.parse(c.last_at) : null,
         lastVideoId: c?.last_video_id ?? null,
+        used: usedBy.get(a.id) ?? new Map(),
       };
     }),
-    sequence: rows.map((r) => ({ id: r.video_id, position: r.position })),
-    activeIds,
+    videos: [...active.values()],
     recent: recent.map((p): VideoUse => ({ accountId: p.account_id, videoId: p.video_id, at: Date.parse(p.scheduled_at) })),
     intervalMs,
     staggerMs: campaign.account_stagger_seconds
@@ -359,7 +390,6 @@ async function run(
       : autoStaggerMs(accounts.length, intervalMs),
     now,
     startsAt: campaign.starts_at ? Date.parse(campaign.starts_at) : now,
-    enrolledCount: enrolled.size,
   });
 
   const captionMode = normalizeCaptionMode(campaign.caption_mode);

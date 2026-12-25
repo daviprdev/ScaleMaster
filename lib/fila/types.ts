@@ -88,7 +88,7 @@ export interface AutoQueueItem {
 }
 
 /**
- * Na fila: evaluating (nenhum post com leitura que conte ainda) e
+ * Na fila: evaluating (em teste: ainda sem as postagens medidas) e
  * approved (média na métrica ou acima). Fora dela: cut (média abaixo da
  * métrica), off (desligado à mão) e blocked (sem arquivo ou legenda acima do
  * limite da Meta).
@@ -99,14 +99,18 @@ export interface AutoVideo {
   id: string;
   publicUrl: string | null;
   caption: string | null;
-  /** Lugar na sequência, a partir de 1. */
-  position: number;
+  /** Lugar na fila, a partir de 1; null fora dela. */
+  position: number | null;
   /** Reels publicados com o vídeo por esta fila. */
   posts: number;
   /** Soma das views desses posts (leitura mais recente). */
   views: number;
-  /** Posts que contam na média da métrica (leitura feita matureHours depois de publicar). */
+  /** Posts que entram na média: as 20 mais recentes, no máximo,, lidos matureHours depois de publicar. */
   countedPosts: number;
+  /** Postagens do teste já feitas ou agendadas. */
+  testedPosts: number;
+  /** Já reprovado pela métrica com os posts de agora (mesmo desligado à mão). */
+  failing: boolean;
   /** Média de views dos posts que contam; null sem nenhum. */
   avgViews: number | null;
   state: AutoVideoState;
@@ -122,6 +126,8 @@ export interface AutoQueueResponse extends AutoQueueItem {
   accountCount: number;
   /** Horas depois do post em que a leitura de views passa a contar. */
   matureHours: number;
+  /** Postagens medidas para a métrica julgar um vídeo. */
+  testPosts: number;
   /** Próximo post agendado (ISO). */
   nextAt: string | null;
   videos: AutoVideo[];
