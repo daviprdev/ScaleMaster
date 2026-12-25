@@ -37,6 +37,19 @@ O repositório `Saas` estava inicializado na pasta home do usuário, não na pas
 
 ---
 
+### ✅ Sessão 2026-12-25 — Aba Fábrica (agente-local) removida
+
+A Fábrica (`/dashboard/contas`, criada de 22/12 a 23/12 nos commits `bfcf6b6`, `977ef5d`, `f372fb2` e `2998cdc`) saiu inteira no `bcfc715`:
+
+- **Código:** página `/dashboard/contas`, rotas `/api/contas/*`, `lib/contas/`, `components/contas/`, `agente-local/`, `extensao/` (esqueleto do agente), `scripts/empacotar-extensao.mjs`, `supabase/contas_agente*.sql` e os testes `contas-*` / `agente-local-v3` (420 → 313 testes). Sidebar volta ao que era antes (sem o grupo AUTOMAÇÕES).
+- **Supabase (migração `remover_fabrica_contas`):** tabelas `contas`, `contas_lotes`, `contas_comandos`, `contas_proxies`, `contas_agentes`, `contas_eventos`, função `contas_app_conectada` e buckets `contas-perfis` / `contas-telas`. Tudo estava vazio; nenhuma outra tabela tinha FK para elas.
+- **Cloudflare:** nenhum segredo era da Fábrica; deploy `d96146cb` sem as rotas (`/api/contas/*` responde 404).
+- **Ficam:** `agente-vps/` e as tabelas `emulator_*`, `vps_devices`, `prod_*` (incluindo `prod_apps_meta`), e `/dashboard/contas-leitoras`, que é outra coisa.
+- **Incidente:** o `bcfc715` levou junto 12 exclusões do Loop que estavam no stage de outro trabalho em andamento; o `5f75b80` devolve esses arquivos ao repositório sem tocar na árvore de trabalho. O deploy foi feito de um worktree limpo do `5f75b80`.
+- **Para voltar:** `git checkout 2998cdc -- agente-local extensao app/api/contas app/dashboard/contas components/contas lib/contas supabase/contas_agente.sql supabase/contas_agente_v2.sql components/dashboard/Sidebar.tsx` (não `git revert bcfc715`, que traria de volta as exclusões do Loop) e reaplicar `contas_agente.sql` + `contas_agente_v2.sql` (e a migração v3: `portal_codigo_usado`, `fb_email`, `fb_senha_cript`, buckets).
+
+---
+
 ### ✅ Sessão 2026-08-25 — Notificações Push (Web Push/VAPID): vendas, admin e sistema
 
 **Pedido.** Usuário quis notificações no celular para 3 casos: vendas (futuramente via bot ApexVips), mensagens manuais de admin, e mensagens configuradas no sistema (primeiro exemplo: resumo de lucro diário no fim do dia). Decisões tomadas antes de implementar: destinatário é por usuário (multi-dispositivo, não só um device admin — mas esta fase não implementa alertas automáticos por conta, só o que foi pedido); ApexVips ainda sem documentação de payload, então o webhook precisa ser defensivo; lucro diário = soma bruta das vendas do dia (sem custo), fuso BRT; entrega via Web Push nativo (VAPID), sem serviço terceiro, reaproveitando o PWA que já existia (`app/manifest.ts`).
