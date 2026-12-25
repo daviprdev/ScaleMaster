@@ -13,8 +13,13 @@ import {
   assignVideos,
   assignRotation,
   normalizePriorityStrategy,
+  computeGlobalUsage,
+  rankSequence,
   type PriorityStrategy,
 } from "@/lib/media-priority";
+import { MAX_MIN_VIEWS, parseMinViews } from "@/lib/fila/auto";
+import { AUTO_SQL_FILE, runAutoCampaign } from "@/lib/fila/auto-run";
+import { isMissingSchemaError } from "@/lib/queue-insights/load";
 
 export const runtime = "nodejs";
 
@@ -62,6 +67,7 @@ function computeContentFingerprint(body: DistributeBody, userId: string): string
     // Fila ideal: a lista (na ordem — ela define o rodízio) entra no hash.
     // Só quando veio `video_ids`: campanhas normais continuam com o mesmo hash.
     ...(body.video_ids != null ? { videoIds: body.video_ids, assignment: "rotation" } : {}),
+    ...(body.video_ids == null && !body.burst_mode ? { minViews: body.min_views ?? null } : {}),
   };
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }
@@ -111,6 +117,7 @@ interface DistributeBody {
   sync_folder_ids?: string[];     // pastas de contas cujas contas novas devem entrar sozinhas na campanha
   video_processing_mode?: string; // "original" (padrao) | "clean_metadata"
   share_to_feed?: boolean;        // true = Reels + grade | false = somente Reels
+  min_views?: number;             // métrica obrigatória da fila automática (ignorada em burst_mode e video_ids)
   priority_strategy?: string;     // "views" | "least_usage" | "random" (default: "views")
   use_proxy_pool?: boolean;       // true = usar proxy do estoque na publicação (opt-in)
 }
@@ -164,16 +171,29 @@ export async function POST(req: NextRequest) {
   if (!burst_mode && !start_at)
     return NextResponse.json({ error: "Informe a data e hora de início." }, { status: 400 });
 
+  // Fila automática (docs/fila-automatica.md): toda distribuição normal do Postar.
+  // Modo Ciclo e fila ideal seguem com começo e fim.
+  const isAuto = !isRotation && !burst_mode;
+  const minViews = isAuto ? parseMinViews(body.min_views) : null;
+  if (isAuto && minViews === null)
+    return NextResponse.json(
+      { error: `Informe a métrica obrigatória de views (número inteiro de 1 a ${MAX_MIN_VIEWS.toLocaleString("pt-BR")}).` },
+      { status: 400 },
+    );
+  if (isAuto && video_count !== -1 && !(Number.isInteger(video_count) && video_count >= 1))
+    return NextResponse.json({ error: "Quantidade de vídeos inválida." }, { status: 400 });
+
   const admin = getSupabaseAdmin();
 
   // Valida ownership de TODAS as contas antes de agendar qualquer post — impede
   // agendar/publicar em conta de outro usuário via account_id vazado/adivinhado.
   const { data: ownedAccountRows } = await admin
     .from("instagram_accounts")
-    .select("id")
+    .select("id, folder_id")
     .in("id", account_ids)
     .eq("user_id", user.id);
-  const ownedAccountIds = new Set((ownedAccountRows ?? []).map((a: { id: string }) => a.id));
+  const ownedAccounts = (ownedAccountRows ?? []) as { id: string; folder_id: string | null }[];
+  const ownedAccountIds = new Set(ownedAccounts.map((a) => a.id));
   const notOwnedAccounts = account_ids.filter((id) => !ownedAccountIds.has(id));
   if (notOwnedAccounts.length > 0) {
     return NextResponse.json(
@@ -196,7 +216,7 @@ export async function POST(req: NextRequest) {
 
   // Estratégia de prioridade: "views" (default para novas campanhas), "least_usage"
   // (compatível com campanhas existentes) ou "random". Persistida na campanha para
-  // que sync-distribute-accounts e retries usem a mesma política.
+  // que os retries usem a mesma política.
   const priorityStrategy = normalizePriorityStrategy(
     (body as unknown as Record<string, unknown>).priority_strategy as string | undefined,
   );
@@ -361,6 +381,140 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  if (isAuto) {
+    // Legendas conferidas antes de criar: cada vídeo no modo original, cada
+    // legenda do pool no personalizado. Vídeo que entrar depois na pasta com
+    // legenda acima do limite fica de fora da fila (aparece na aba Fila).
+    const usage = computeGlobalUsage(postedCount);
+    const sequence = rankSequence(
+      allVideos.map((v) => ({ id: v.id, views: v.views ?? 0, public_url: v.public_url, caption: v.caption })),
+      priorityStrategy,
+      usage,
+      idempotencyKey,
+    ).slice(0, maxVideos);
+    const toCheck = captionMode === "original"
+      ? sequence.map((v) => ({ label: `vídeo ${v.id.slice(0, 8)}`, original: v.caption, custom: "" }))
+      : validCaptions.map((c, i) => ({ label: `legenda ${i + 1}`, original: null, custom: c }));
+    let withoutOriginal = 0;
+    for (const item of toCheck) {
+      const resolucao = resolveCaption({
+        mode: captionMode,
+        originalCaption: item.original,
+        customCaption: item.custom,
+        stripHashtags,
+        stripMentions,
+      });
+      if (!resolucao.validation.valid) {
+        return NextResponse.json(
+          { error: captionRejectionMessage(resolucao.validation, item.label), code: resolucao.validation.error?.code },
+          { status: 400 },
+        );
+      }
+      if (resolucao.missingOriginal) withoutOriginal++;
+    }
+
+    // Pastas inteiras: conta nova nelas entra sozinha. Fora delas, só as escolhidas.
+    const requestedFolders = Array.isArray(sync_folder_ids) ? [...new Set(sync_folder_ids)] : [];
+    let accountFolderIds: string[] = [];
+    if (requestedFolders.length) {
+      const { data: folderRows, error: folderErr } = await admin
+        .from("account_folders")
+        .select("id")
+        .eq("user_id", user.id)
+        .in("id", requestedFolders);
+      if (folderErr) {
+        console.error(`[distribute] pastas de contas: ${folderErr.message}`);
+        return NextResponse.json({ error: "Falha ao ler as pastas de contas." }, { status: 503 });
+      }
+      accountFolderIds = ((folderRows ?? []) as { id: string }[]).map((f) => f.id);
+      if (accountFolderIds.length !== requestedFolders.length)
+        return NextResponse.json({ error: "Uma das pastas de contas não existe mais. Atualize a página." }, { status: 400 });
+    }
+    const pickedAccountIds = ownedAccounts
+      .filter((a) => !a.folder_id || !accountFolderIds.includes(a.folder_id))
+      .map((a) => a.id);
+
+    const autoId = randomUUID();
+    const { error: insertErr } = await admin.from("distribute_campaigns").insert({
+      id: autoId,
+      user_id: user.id,
+      idempotency_key: idempotencyKey,
+      status: "preparing",
+      min_views: minViews,
+      starts_at: new Date(startTime).toISOString(),
+      account_ids: pickedAccountIds,
+      account_folder_ids: accountFolderIds,
+      video_folder_id: folder_id,
+      video_count,
+      posts_per_day,
+      captions: validCaptions,
+      auto_caption_enabled: isAutoCaption,
+      auto_caption_type: isAutoCaption ? autoType : null,
+      caption_mode: captionMode,
+      caption_strip_hashtags: stripHashtags,
+      caption_strip_mentions: stripMentions,
+      account_stagger_seconds: account_stagger_seconds ?? null,
+      burst_mode: false,
+      video_processing_mode: processingMode,
+      share_to_feed: shareToFeed,
+      priority_strategy: priorityStrategy,
+      distribution_seed: idempotencyKey,
+      use_proxy_pool: body.use_proxy_pool === true,
+    });
+    if (insertErr) {
+      const missing = isMissingSchemaError(insertErr);
+      console.error(`[distribute] fila automática: ${insertErr.message}`);
+      return NextResponse.json(
+        { error: missing ? `Falta aplicar ${AUTO_SQL_FILE} no banco.` : `Falha ao criar a fila: ${insertErr.message}` },
+        { status: missing ? 503 : 500 },
+      );
+    }
+
+    let prepareError: string | null = null;
+    for (let i = 0; i < sequence.length && !prepareError; i += 500) {
+      const { error } = await admin
+        .from("fila_videos")
+        .insert(sequence.slice(i, i + 500).map((v, j) => ({ campaign_id: autoId, video_id: v.id, position: i + j })));
+      if (error) prepareError = error.message;
+    }
+    if (!prepareError) {
+      const { error } = await admin
+        .from("distribute_campaigns")
+        .update({ status: "active" })
+        .eq("id", autoId)
+        .eq("status", "preparing");
+      if (error) prepareError = error.message;
+    }
+    if (prepareError) {
+      // Some junto com a sequência (cascade): tentar de novo começa do zero.
+      await admin.from("distribute_campaigns").delete().eq("id", autoId);
+      return NextResponse.json({ error: `Falha ao criar a fila: ${prepareError}` }, { status: 500 });
+    }
+
+    // Primeiros posts já saem daqui. Se falhar, o cron cria em até 2 min.
+    let created = 0;
+    try {
+      created = (await runAutoCampaign(admin, autoId, { creating: true })).created;
+    } catch (e) {
+      console.error(`[distribute] 1ª rodada da fila ${autoId.slice(0, 8)}: ${(e as Error).message}`);
+    }
+
+    return NextResponse.json({
+      success: true,
+      auto: true,
+      campaign_id: autoId,
+      status: "active",
+      min_views: minViews,
+      total_posts: created,
+      accounts: account_ids.length,
+      videos: sequence.length,
+      videos_per_account: sequence.length,
+      first_slot: new Date(Math.max(startTime, Date.now())).toISOString(),
+      caption_mode: captionMode,
+      videos_sem_legenda_original: withoutOriginal,
+    });
+  }
+
   const campaignId = randomUUID();
   // Seed determinística baseada na chave idempotente (não em Date.now())
   // para que retries reproduzam exatamente a mesma atribuição.
@@ -393,8 +547,8 @@ export async function POST(req: NextRequest) {
   // Atribuição centralizada via media-priority: cada conta percorre a pasta
   // pelo seu menor nível de uso (inéditos primeiro; esgotada a pasta, roda ela
   // inteira de novo antes de repetir), com cooldown de recência e diversidade
-  // entre contas no lote. Seed persistida na campanha para que retries e
-  // sync-distribute-accounts reproduzam a mesma atribuição. Sem
+  // entre contas no lote. Seed persistida na campanha para que retries
+  // reproduzam a mesma atribuição. Sem
   // windowClaims/recentGlobalCooldown aqui porque a distribuição cria
   // scheduled_posts futuros (não containers imediatos como o Loop).
   // Fila ideal: rodízio fixo (assignRotation) — na rodada k a conta da posição
@@ -502,8 +656,6 @@ export async function POST(req: NextRequest) {
   // Atomicidade: insere campanha ANTES dos posts. Se a inserção da campanha
   // falhar, nenhum post é criado. Se os posts falharem, a campanha fica sem
   // posts mas não gera trabalho duplicado — retries usam o mesmo campaignId.
-  // A sincronização também faz parte da transação lógica: sem ela, contas novas
-  // não seriam matriculadas automaticamente pelo cron sync-distribute-accounts.
   // P1: Atomicidade com estado de preparação. A campanha é inserida como
   // "preparing" antes dos posts. Só após todos os inserts bem-sucedidos ela
   // é ativada ("active"). Isso impede que workers consumam campanhas parciais.

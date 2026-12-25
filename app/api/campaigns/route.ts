@@ -4,6 +4,9 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { getAutoCaption, AUTO_CAPTION_TYPES, type AutoCaptionType } from "@/lib/auto-captions";
 import { fetchAllRows } from "@/lib/video-history";
 import { isUserProxyFailure } from "@/lib/publish-retry";
+import { MAX_MIN_VIEWS, parseMinViews } from "@/lib/fila/auto";
+import { dropPendingPosts, runAutoCampaign } from "@/lib/fila/auto-run";
+import { captionRejectionMessage, validateInstagramCaption } from "@/lib/reel-captions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,6 +58,9 @@ interface CampaignSummary extends RpcRow {
   is_automation: boolean;
   is_synced: boolean;
   synced_folder_names: string[];
+  /** Fila automática do Postar: sem fim, com a métrica obrigatória. */
+  is_auto: boolean;
+  min_views: number | null;
   account_engagement?: AccountEngagement[];
   total_plays?: number;
   total_likes?: number;
@@ -66,6 +72,17 @@ interface CampaignSummary extends RpcRow {
   stuck_proxy: number;
   /** Mensagem da falha mais recente entre os travados (para o aviso). */
   stuck_error: string | null;
+}
+
+interface DistRow {
+  id: string;
+  account_folder_ids: string[] | null;
+  status: string | null;
+  paused_at: string | null;
+  created_at: string;
+  min_views?: number | null;
+  starts_at?: string | null;
+  enrolled_account_ids?: string[] | null;
 }
 
 export async function GET(req: NextRequest) {
@@ -106,20 +123,22 @@ export async function GET(req: NextRequest) {
   }
 
   // Campanhas do Postar sincronizadas com pasta(s) de contas — contas novas
-  // entram sozinhas via cron sync-distribute-accounts. Toda campanha do Postar
+  // entram sozinhas via cron fila-automatica. Toda campanha do Postar
   // tem linha em distribute_campaigns (desde a atomicidade), mas só as com
   // pasta(s) em account_folder_ids são de fato sincronizadas.
   // A mesma leitura traz as campanhas pausadas pelo usuário.
   const syncedFolderNames = new Map<string, string[]>();
   const pausedAt = new Map<string, string | null>();
+  // Filas automáticas (min_views preenchida) ativas ou pausadas.
+  const autoQueues = new Map<string, DistRow>();
   {
     const { data: distRows } = await (admin as any)
       .from("distribute_campaigns")
-      .select("id, account_folder_ids, status, paused_at")
+      .select("*") // sem listar min_views: antes do SQL da fila automática a coluna não existe
       .eq("user_id", user.id);
-    type DistRow = { id: string; account_folder_ids: string[] | null; status: string | null; paused_at: string | null };
     for (const r of (distRows ?? []) as DistRow[]) {
       if (r.status === "paused") pausedAt.set(r.id, r.paused_at);
+      if (r.min_views != null && (r.status === "active" || r.status === "paused")) autoQueues.set(r.id, r);
     }
     const syncRows = ((distRows ?? []) as DistRow[]).filter(r => (r.account_folder_ids ?? []).length > 0);
     if (syncRows.length) {
@@ -141,7 +160,21 @@ export async function GET(req: NextRequest) {
   // Ordem na lista: executando → pausadas → concluídas.
   const STATUS_ORDER = { running: 0, paused: 1, completed: 2 } as const;
 
-  let campaigns: CampaignSummary[] = ((data as RpcRow[]) ?? []).map(row => ({
+  // Fila automática sem nenhum post ainda (contas com erro, por exemplo) não sai
+  // do RPC, que parte dos posts: entra aqui para poder ser vista e editada.
+  const rpcRows = (data as RpcRow[]) ?? [];
+  const withPosts = new Set(rpcRows.map(r => r.campaign_id));
+  for (const q of autoQueues.values()) {
+    if (withPosts.has(q.id)) continue;
+    rpcRows.push({
+      campaign_id: q.id, total: 0, published: 0, pending: 0, failed: 0, cancelled: 0,
+      first_slot: q.starts_at ?? q.created_at, last_slot: q.starts_at ?? q.created_at,
+      next_pending: null, last_published_at: null, last_error_message: null, created_at: q.created_at,
+      account_ids: q.enrolled_account_ids ?? [], clone_source_profile: null, is_clone: false,
+    });
+  }
+
+  let campaigns: CampaignSummary[] = rpcRows.map(row => ({
     ...row,
     total: Number(row.total),
     published: Number(row.published),
@@ -152,7 +185,8 @@ export async function GET(req: NextRequest) {
     // Pausa é escolha explícita do usuário: vale mesmo sem posts pendentes
     // (numa campanha sincronizada ela também segura a matrícula de contas novas).
     campaign_status: (
-      pausedAt.has(row.campaign_id) ? "paused" : Number(row.pending) > 0 ? "running" : "completed"
+      pausedAt.has(row.campaign_id) ? "paused"
+        : Number(row.pending) > 0 || autoQueues.has(row.campaign_id) ? "running" : "completed"
     ) as CampaignSummary["campaign_status"],
     paused_at: pausedAt.get(row.campaign_id) ?? null,
     stuck_retry: 0,
@@ -161,6 +195,8 @@ export async function GET(req: NextRequest) {
     is_automation: automationIds.has(row.campaign_id),
     is_synced: syncedFolderNames.has(row.campaign_id),
     synced_folder_names: syncedFolderNames.get(row.campaign_id) ?? [],
+    is_auto: autoQueues.has(row.campaign_id),
+    min_views: autoQueues.get(row.campaign_id)?.min_views ?? null,
   })).sort((a, b) => {
     if (a.campaign_status !== b.campaign_status) {
       return STATUS_ORDER[a.campaign_status] - STATUS_ORDER[b.campaign_status];
@@ -384,6 +420,8 @@ interface EditCampaignBody {
   auto_caption_type?: string;
   posts_per_day?: number;
   account_stagger_seconds?: number | null;
+  /** Só na fila automática: a métrica obrigatória. */
+  min_views?: number;
 }
 
 const AUTO_CAPTION_TYPE_IDS = new Set(AUTO_CAPTION_TYPES.map(t => t.id as string));
@@ -412,8 +450,21 @@ export async function PATCH(req: NextRequest) {
   }
   const isAutoCaption = body.caption_mode === "auto";
 
+  const admin = getSupabaseAdmin() as ReturnType<typeof getSupabaseAdmin>;
+  const { data: campaignRow, error: campaignErr } = await (admin as any)
+    .from("distribute_campaigns")
+    .select("*")
+    .eq("id", campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (campaignErr) return NextResponse.json({ error: campaignErr.message }, { status: 500 });
+  const isAutoQueue = campaignRow?.min_views != null;
+  // Fila automática que publica a legenda original (ou nenhuma) não usa o pool.
+  const usesPool = !isAutoQueue || (campaignRow.caption_mode ?? "custom") === "custom";
+
   const validCaptions = isAutoCaption ? [] : (body.captions ?? []).map(c => c.trim()).filter(Boolean);
-  if (!isAutoCaption && validCaptions.length === 0) {
+  // Na fila automática o pool vazio vale: publica sem legenda, como na criação.
+  if (!isAutoCaption && validCaptions.length === 0 && !isAutoQueue) {
     return NextResponse.json({ error: "Informe ao menos uma legenda." }, { status: 400 });
   }
   if (isAutoCaption && !AUTO_CAPTION_TYPE_IDS.has(body.auto_caption_type ?? "")) {
@@ -429,7 +480,49 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Intervalo entre contas deve ser entre 0 e 3600s." }, { status: 400 });
   }
 
-  const admin = getSupabaseAdmin() as ReturnType<typeof getSupabaseAdmin>;
+  // Fila automática: grava a configuração e refaz só o próximo post de cada
+  // conta (a fila cria um por vez), sem perder o lugar de cada uma na sequência.
+  if (isAutoQueue) {
+    const minViews = parseMinViews(body.min_views);
+    if (minViews === null) {
+      return NextResponse.json(
+        { error: `Informe a métrica obrigatória de views (número inteiro de 1 a ${MAX_MIN_VIEWS.toLocaleString("pt-BR")}).` },
+        { status: 400 },
+      );
+    }
+    for (const [i, caption] of (usesPool ? validCaptions : []).entries()) {
+      const validation = validateInstagramCaption(caption);
+      if (!validation.valid) {
+        return NextResponse.json({ error: captionRejectionMessage(validation, `legenda ${i + 1}`) }, { status: 400 });
+      }
+    }
+    const { error: updateErr } = await (admin as any)
+      .from("distribute_campaigns")
+      .update({
+        min_views: minViews,
+        posts_per_day: postsPerDay,
+        account_stagger_seconds: staggerSeconds || null,
+        ...(usesPool
+          ? {
+              captions: validCaptions,
+              auto_caption_enabled: isAutoCaption,
+              auto_caption_type: isAutoCaption ? body.auto_caption_type : null,
+            }
+          : {}),
+      })
+      .eq("id", campaignId)
+      .eq("user_id", user.id);
+    if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });
+    try {
+      await dropPendingPosts(admin, campaignId);
+      const run = await runAutoCampaign(admin, campaignId);
+      return NextResponse.json({ success: true, updated: run.created });
+    } catch (e) {
+      // Configuração gravada; o cron recria os posts em até 2 min.
+      console.error(`[campaigns] edição da fila ${campaignId.slice(0, 8)}: ${(e as Error).message}`);
+      return NextResponse.json({ success: true, updated: 0 });
+    }
+  }
 
   // Campanhas herdadas do módulo Automatizar (removido em 2026-09-06): o motor
   // delas não existe mais, então reagendar aqui não teria efeito. Continuam
@@ -532,8 +625,8 @@ export async function PATCH(req: NextRequest) {
   }
 
   // Se a campanha estiver sincronizada com pasta(s) de contas, atualiza a config
-  // persistida para que contas novas matriculadas pelo cron sync-distribute-accounts
-  // usem as mesmas legendas/cadência recém-editadas. burst_mode é desligado — a
+  // persistida para que a próxima abertura da edição
+  // mostre as mesmas legendas/cadência recém-editadas. burst_mode é desligado — a
   // edição sempre resulta numa cadência espaçada normal.
   await (admin as any)
     .from("distribute_campaigns")

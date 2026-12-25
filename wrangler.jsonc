@@ -21,7 +21,7 @@
   // workers.dev continua respondendo para testes.
   "routes": [{ "pattern": "scalemaster.tech", "custom_domain": true }],
   "workers_dev": true,
-  // 14 dos 16 timers systemd da VPS viram estes crons (UTC). Rotas em custom-worker.ts.
+  // Crons (UTC). Rotas de cada expressão em custom-worker.ts.
   "triggers": {
     "crons": [
       "* * * * *",

@@ -6,8 +6,9 @@
  * mandavam. As rotas são chamadas pelo service binding WORKER_SELF_REFERENCE:
  * cada uma vira uma requisição própria, com seus próprios limites de CPU.
  *
- * Saíram da lista (sem equivalente no Workers): process-videos (FFmpeg) e
- * process-scrape-jobs (python-server).
+ * Saíram da lista: process-videos (FFmpeg) e process-scrape-jobs (python-server),
+ * sem equivalente no Workers; process-loops e publish-pending (aba Loop removida);
+ * sync-distribute-accounts (virou fila-automatica).
  */
 // @ts-ignore — `.open-next/worker.js` é gerado no build (opennextjs-cloudflare build)
 import { default as handler } from "./.open-next/worker.js";
@@ -25,13 +26,9 @@ type Rota = string | { path: string; method: "POST" };
 
 export const CRONS: Record<string, Rota[]> = {
   "* * * * *": ["/api/cron/publish-scheduled"],
-  "*/2 * * * *": ["/api/cron/publish-pending", "/api/cron/finalize-inspiration-scrapes"],
-  "*/5 * * * *": [
-    "/api/cron/prefetch-clone-urls",
-    "/api/cron/process-loops",
-    "/api/cron/sync-post-insights",
-  ],
-  "*/10 * * * *": ["/api/cron/sync-distribute-accounts", "/api/cron/check-health-alerts"],
+  "*/2 * * * *": ["/api/cron/fila-automatica", "/api/cron/finalize-inspiration-scrapes"],
+  "*/5 * * * *": ["/api/cron/prefetch-clone-urls", "/api/cron/sync-post-insights"],
+  "*/10 * * * *": ["/api/cron/check-health-alerts"],
   "*/15 * * * *": ["/api/cron/sync-account-views", "/api/cron/daily-profit-notification"],
   "*/30 * * * *": ["/api/cron/story-templates"],
   "0 * * * *": ["/api/cron/check-views-goal"],

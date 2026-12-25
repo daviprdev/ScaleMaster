@@ -20,7 +20,6 @@ const BREADCRUMB_MAP: Record<string, string> = {
   "proxy-test": "Proxies",
   failover: "Failover",
   postar: "Postar",
-  loop: "Loop",
   stories: "Stories",
   queue: "Fila",
   publicados: "Publicados",

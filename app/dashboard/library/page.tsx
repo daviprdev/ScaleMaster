@@ -425,15 +425,8 @@ export default function LibraryPage() {
 
       const parts: string[] = [];
       if (data.videos_deleted) parts.push(`${data.videos_deleted} vídeo(s) excluído(s) definitivamente`);
-      if (data.paused_loops?.length) {
-        parts.push(
-          data.paused_loops.length === 1
-            ? `1 Loop que utilizava esta pasta foi pausado`
-            : `${data.paused_loops.length} Loops que utilizavam esta pasta foram pausados`
-        );
-      }
       if (data.synced_campaigns_removed) {
-        parts.push(`${data.synced_campaigns_removed} campanha(s) sincronizada(s) desligada(s)`);
+        parts.push(`${data.synced_campaigns_removed} fila(s) do Postar encerrada(s)`);
       }
       setDeleteFolderResult(parts.length ? parts.join(" · ") : "Pasta excluída.");
       setTimeout(() => setDeleteFolderResult(null), 6000);
@@ -669,8 +662,8 @@ export default function LibraryPage() {
               </p>
               <p className="text-xs text-ink-3 leading-relaxed">
                 <span className="text-danger/90 font-medium">Todos os vídeos desta pasta serão apagados</span>{" "}
-                de vez — do banco e do armazenamento. Não há como recuperar. Loops que usavam
-                esta pasta serão pausados e campanhas sincronizadas, desligadas.
+                de vez — do banco e do armazenamento. Não há como recuperar. As filas do Postar
+                que usam esta pasta acabam.
               </p>
               {deleteFolderError && (
                 <p className="text-xs text-danger leading-relaxed">{deleteFolderError}</p>

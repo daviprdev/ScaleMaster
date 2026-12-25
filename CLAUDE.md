@@ -21,7 +21,7 @@ Plataforma SaaS de automação Instagram no **Cloudflare Workers** (desde 25/11/
 - **DNS:** zona `scalemaster.tech` na Cloudflare (nameservers `corey`/`kiki.ns.cloudflare.com`; domínio registrado na Hostinger)
 - **Framework:** Next.js 15 App Router, Tailwind CSS
 - **Database/Auth/Storage:** Supabase (projeto `nulhkxjpsulkoygmralf`)
-- **Sem FFmpeg e sem proxies:** todo vídeo vai como está na Biblioteca (`normalizeProcessingMode` sempre `original`; efeitos e texto na tela do Loop ignorados); "Usar minhas proxies" e `PUBLISH_PROXIES` não têm efeito, tudo sai direto do Cloudflare.
+- **Sem FFmpeg e sem proxies:** todo vídeo vai como está na Biblioteca (`normalizeProcessingMode` sempre `original`); "Usar minhas proxies" e `PUBLISH_PROXIES` não têm efeito, tudo sai direto do Cloudflare.
 - **HTTP do servidor:** `lib/http.ts` (`httpFetch`, fetch original do Next com `no-store`). A undici **não roda** no Workers — nunca importar `undici` em código do app.
 - **Limites que importam:** 128 MB de memória (vídeo vai para o Storage em fluxo, `streamOriginalToStorage`), sem disco (`public/` só pelo binding `ASSETS`, ver `lib/brand-logo.ts`), fetch para o próprio domínio não volta ao Worker (usar `lib/self-fetch.ts` / binding `WORKER_SELF_REFERENCE`).
 - **Design System:** Scale Master — escuro quase preto + azul da logo (#001244/#00498D) + prata (#BEB8BC); tokens em `app/globals.css`, primitivos em `components/ui/`, referência em `docs/design/`.
@@ -79,9 +79,9 @@ Segredos do Worker (`wrangler secret list`); `NEXT_PUBLIC_APP_URL` e `CRONS_LIGA
 
 ## Agendamentos (Cron Triggers)
 
-14 crons no `wrangler.jsonc` (`triggers.crons`, UTC); a tabela expressão → rotas fica em `CRONS` no `custom-worker.ts`, que chama cada rota pelo binding `WORKER_SELF_REFERENCE` com `Authorization: Bearer CRON_SECRET`. Saíram: `process-videos` (FFmpeg) e `process-scrape-jobs` (python-server).
+Crons no `wrangler.jsonc` (`triggers.crons`, UTC); a tabela expressão → rotas fica em `CRONS` no `custom-worker.ts`, que chama cada rota pelo binding `WORKER_SELF_REFERENCE` com `Authorization: Bearer CRON_SECRET`. Saíram: `process-videos` (FFmpeg), `process-scrape-jobs` (python-server), `process-loops` e `publish-pending` (aba Loop) e `sync-distribute-accounts` (virou `fila-automatica`).
 
-- `* * * * *` publish-scheduled · `*/2` publish-pending, finalize-inspiration-scrapes · `*/5` prefetch-clone-urls, process-loops, sync-post-insights · `*/10` sync-distribute-accounts, check-health-alerts · `*/15` sync-account-views, daily-profit-notification · `*/30` story-templates · `0 * * * *` check-views-goal · `0 */12 * * *` refresh-tokens · `0 2 * * *` POST /api/analytics/sync
+- `* * * * *` publish-scheduled · `*/2` fila-automatica, finalize-inspiration-scrapes · `*/5` prefetch-clone-urls, sync-post-insights · `*/10` check-health-alerts · `*/15` sync-account-views, daily-profit-notification · `*/30` story-templates · `0 * * * *` check-views-goal · `0 */12 * * *` refresh-tokens · `0 2 * * *` POST /api/analytics/sync
 
 Saúde (cada disparo loga `[cron] <rota> → HTTP <status>`; rota com erro marca a execução como falha):
 
@@ -195,6 +195,7 @@ O worker RPA Python (`/opt/worker-rpa`) foi desativado durante a migração. Onb
 
 ## Histórico
 
+- **2026-12-25:** aba Loop removida (páginas, rotas e crons; as tabelas `loops` e `pending_containers` ficam como histórico) e Postar virou fila automática sem fim, com métrica obrigatória de views e entrada automática de contas novas da pasta. Regras em `docs/fila-automatica.md`; exige `supabase/fila_automatica.sql` antes do deploy.
 - **2026-12-19:** aba Produção (única de automação) removida do SaaS: página, `/api/producao`, `/api/vps`, `/api/emulador`, `lib/producao`, `lib/vps`, `lib/emulador` e testes. Ficaram `agente-vps/`, o serviço na VPS (sem a API, só tenta reconectar) e as tabelas `emulator_*`, `vps_devices`, `prod_*`. Para voltar: `git revert` do commit da remoção.
 - **2026-12-09:** limpeza em srv2155190 — 100 containers órfãos + 100 volumes + 100 retratos foram apagados, preservando só `ig-1` (disco 95 → 21 GB). Causa raiz: `lib/vps/remover-conta.ts` apaga a linha de `vps_devices` antes do agente executar o comando de delete, e `limparOrfaosAntigos` esperava 24 h de parado — baixei para 1 h em `agente-vps/lib/supervisor.mjs` (a função já filtra por `conhecidos` e `ativos`).
 - **2026-11-29:** abas Emulador (MuMu) e Contas VPS (redroid) removidas do SaaS: páginas, `/api/emulador`, `/api/vps`, `lib/emulador`, `lib/vps`, `agente-mumu/`, `agente-vps/`, `scripts/vps/`, SQLs e testes. Correção (09/12): `agente-vps/` foi restaurado depois e as tabelas `emulator_agents`, `emulator_jobs`, `emulator_commands` e `vps_devices` **não** foram apagadas do Supabase — estão lá, zeradas (exceto `emulator_agents`, 1 linha do srv2155190). A rota `/add/<token>/convite` do link mágico continua.

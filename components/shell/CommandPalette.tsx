@@ -20,7 +20,6 @@ const NAV_ITEMS: Omit<CommandItem, "action">[] = [
   { id: "proxy-test", label: "Proxies", keywords: ["proxy"] },
   { id: "failover", label: "Failover" },
   { id: "postar", label: "Postar", keywords: ["publicar", "distribuir"] },
-  { id: "loop", label: "Loop", keywords: ["ciclo"] },
   { id: "stories", label: "Stories" },
   { id: "queue", label: "Fila", keywords: ["pendentes"] },
   { id: "publicados", label: "Publicados" },
@@ -35,7 +34,6 @@ const NAV_ITEMS: Omit<CommandItem, "action">[] = [
 
 const ACTION_ITEMS: Omit<CommandItem, "action">[] = [
   { id: "action-post", label: "Postar agora", keywords: ["nova postagem"] },
-  { id: "action-loop", label: "Novo loop", keywords: ["criar ciclo"] },
   { id: "action-connect", label: "Conectar conta", keywords: ["adicionar conta"] },
   { id: "action-folder", label: "Nova pasta na biblioteca", keywords: ["criar pasta"] },
   { id: "action-theme-dark", label: "Tema escuro", keywords: ["dark mode"] },
@@ -78,8 +76,6 @@ export function CommandPalette() {
           );
         } else if (item.id === "action-post") {
           router.push("/dashboard/postar");
-        } else if (item.id === "action-loop") {
-          router.push("/dashboard/loop");
         } else if (item.id === "action-connect") {
           router.push("/dashboard/accounts?action=connect");
         } else if (item.id === "action-folder") {

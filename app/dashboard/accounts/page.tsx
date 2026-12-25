@@ -1834,7 +1834,7 @@ export default function AccountsPage() {
                   <div>
                     <h3 className="text-sm font-bold text-ink">Excluir vídeos pendentes de @{clearQueueDialog.username}?</h3>
                     <p className="text-xs text-ink-3 mt-1 leading-relaxed">
-                      Remove todos os posts e containers aguardando publicação na fila desta conta (Loop, Postar, Clonar). Posts já publicados no Instagram não são afetados. Esta ação não pode ser desfeita.
+                      Remove todos os posts aguardando publicação desta conta (Postar, Clonar). Posts já publicados no Instagram não são afetados. Se a conta estiver numa fila automática do Postar, a fila agenda o próximo post: para tirar a conta de vez, mova-a de pasta ou desative-a. Esta ação não pode ser desfeita.
                     </p>
                   </div>
                 </div>

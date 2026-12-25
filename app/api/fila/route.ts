@@ -14,7 +14,7 @@ export const maxDuration = 30;
  */
 export async function GET() {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL) {
-    return NextResponse.json({ folders: [], defaultFolderId: null } satisfies FilaListResponse);
+    return NextResponse.json({ folders: [], defaultFolderId: null, autoQueues: [] } satisfies FilaListResponse);
   }
 
   const supabase = await createClient();

@@ -673,10 +673,10 @@ export default function PublicadosPage() {
             <span className="flex items-center gap-3">
               <span
                 className="flex items-center gap-1"
-                title={`Soma das ${items.length} publicações carregadas — Postar ${formatNumber(stats.postar_views ?? null)} + Loop ${formatNumber(stats.loop_views ?? null)}`}
+                title={`Soma das ${items.length} publicações carregadas`}
               >
                 <Eye size={11} className="text-success" />
-                {formatNumber(stats.total_views)} views (Postar + Loop)
+                {formatNumber(stats.total_views)} views
               </span>
               <span className="flex items-center gap-1">
                 <TrendingUp size={11} className="text-link" />

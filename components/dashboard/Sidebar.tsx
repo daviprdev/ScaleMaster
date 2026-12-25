@@ -17,7 +17,6 @@ import {
   Shield,
   KeyRound,
   Send,
-  Repeat2,
   ShieldAlert,
   Clock,
   Activity,
@@ -63,7 +62,6 @@ const navGroups: NavGroup[] = [
     label: "PUBLICAÇÃO",
     items: [
       { label: "Postar", href: "/dashboard/postar", icon: Send },
-      { label: "Loop", href: "/dashboard/loop", icon: Repeat2 },
       { label: "Fila", href: "/dashboard/fila", icon: ListVideo },
       { label: "Stories", href: "/dashboard/stories", icon: ImagePlay },
       { label: "Publicados", href: "/dashboard/publicados", icon: CheckCircle2 },

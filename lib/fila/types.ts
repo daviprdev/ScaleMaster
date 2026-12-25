@@ -29,6 +29,9 @@ export interface FilaFolder {
 }
 
 export interface FilaListResponse {
+  /** Filas automáticas do Postar (docs/fila-automatica.md), a mais nova primeiro. */
+  autoQueues: AutoQueueItem[];
+  /** Pastas com fila comum rodando (Modo Ciclo, fila ideal). */
   folders: FilaFolder[];
   /** Pasta da fila com mais posts nas últimas 24h (a mesma em que o Raio-X abre). */
   defaultFolderId: string | null;
@@ -70,4 +73,56 @@ export interface FilaFolderResponse {
   videos: FilaVideo[];
   /** false = falta aplicar supabase/fila_pausa_videos.sql — os números aparecem, o botão de pausar não funciona. */
   pauseAvailable: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Fila automática do Postar
+// ---------------------------------------------------------------------------
+
+export interface AutoQueueItem {
+  id: string;
+  /** Pasta de vídeos da fila. */
+  folderName: string;
+  paused: boolean;
+  createdAt: string;
+}
+
+/**
+ * Na fila: evaluating (nenhum post com leitura que conte ainda) e
+ * approved (média na métrica ou acima). Fora dela: cut (média abaixo da
+ * métrica), off (desligado à mão) e blocked (sem arquivo ou legenda acima do
+ * limite da Meta).
+ */
+export type AutoVideoState = "evaluating" | "approved" | "cut" | "off" | "blocked";
+
+export interface AutoVideo {
+  id: string;
+  publicUrl: string | null;
+  caption: string | null;
+  /** Lugar na sequência, a partir de 1. */
+  position: number;
+  /** Reels publicados com o vídeo por esta fila. */
+  posts: number;
+  /** Soma das views desses posts (leitura mais recente). */
+  views: number;
+  /** Posts que contam na média da métrica (leitura feita matureHours depois de publicar). */
+  countedPosts: number;
+  /** Média de views dos posts que contam; null sem nenhum. */
+  avgViews: number | null;
+  state: AutoVideoState;
+  /** Fora da fila desde (ISO). */
+  since: string | null;
+}
+
+export interface AutoQueueResponse extends AutoQueueItem {
+  minViews: number;
+  postsPerDay: number;
+  intervalMinutes: number;
+  /** Contas postando pela fila agora. */
+  accountCount: number;
+  /** Horas depois do post em que a leitura de views passa a contar. */
+  matureHours: number;
+  /** Próximo post agendado (ISO). */
+  nextAt: string | null;
+  videos: AutoVideo[];
 }

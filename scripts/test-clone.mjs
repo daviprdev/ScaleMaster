@@ -62,7 +62,6 @@ const CREATE = "app/api/clone/create/route.ts";
 const SEARCH = "app/api/clone/search/route.ts";
 const POLL = "app/api/clone/search/poll/route.ts";
 const PAGE = "app/dashboard/clone/page.tsx";
-const LOOPS = "app/api/cron/process-loops/route.ts";
 
 async function main() {
   console.log("\n== 1. Fila do prefetch: urgência preservada, dedup depois ==\n");
@@ -155,14 +154,6 @@ async function main() {
   check("orçamento compatível com maxDuration=300", /BUDGET_MS = 250_000/.test(prefetch));
   check("auto-heal devolve post quebrado para o permalink original",
     /video_url: row\.clone_source_url/.test(prefetch));
-
-  console.log("\n== 5. A limpeza por idade de temp/ não alcança a mídia do Clone ==\n");
-
-  const loops = src(LOOPS);
-  const prefixos = loops.match(/TEMP_PREFIXES = \[([^\]]+)\]/);
-  check("TEMP_PREFIXES continua restrito a temp/", !!prefixos);
-  check("a limpeza por idade só lista a pasta temp/",
-    /\.list\("temp"/.test(loops) && !/\.list\("clone"/.test(loops));
 
   console.log("\n== 6. Criação da campanha ==\n");
 

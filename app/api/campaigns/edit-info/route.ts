@@ -12,6 +12,8 @@ interface DistributeCampaignRow {
   auto_caption_enabled: boolean;
   auto_caption_type: string | null;
   account_stagger_seconds: number | null;
+  caption_mode?: string | null;
+  min_views?: number | null;
 }
 
 interface PostRow {
@@ -67,7 +69,7 @@ export async function GET(req: NextRequest) {
   // a config exata usada na criação está salva aqui — usar sempre que existir.
   const { data: synced } = await (admin as any)
     .from("distribute_campaigns")
-    .select("posts_per_day, captions, auto_caption_enabled, auto_caption_type, account_stagger_seconds")
+    .select("*") // sem listar min_views: antes do SQL da fila automática a coluna não existe
     .eq("id", campaignId)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -80,6 +82,9 @@ export async function GET(req: NextRequest) {
       auto_caption_type: s.auto_caption_type ?? "curiosidades-gerais",
       posts_per_day: s.posts_per_day,
       account_stagger_seconds: s.account_stagger_seconds,
+      // Fila automática: a métrica obrigatória e a fonte da legenda.
+      min_views: s.min_views ?? null,
+      caption_source: s.caption_mode ?? "custom",
       source: "synced_config",
     });
   }

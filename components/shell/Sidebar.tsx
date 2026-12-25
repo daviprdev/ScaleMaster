@@ -9,7 +9,6 @@ import {
   Shield,
   Shuffle,
   Send,
-  RefreshCw,
   FileText,
   CalendarClock,
   ListChecks,
@@ -58,7 +57,6 @@ const NAV_GROUPS: NavGroup[] = [
     title: "Publicar",
     items: [
       { label: "Postar", href: "/dashboard/postar", icon: Send },
-      { label: "Loop", href: "/dashboard/loop", icon: RefreshCw },
       { label: "Stories", href: "/dashboard/stories", icon: FileText },
       { label: "Fila", href: "/dashboard/queue", icon: ListChecks },
       { label: "Publicados", href: "/dashboard/publicados", icon: CheckSquare },

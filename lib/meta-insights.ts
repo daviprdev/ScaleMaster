@@ -4,7 +4,7 @@
  *
  * Ponto único usado pelo cron de sincronização em lote
  * (app/api/cron/sync-post-insights), pela rota manual (app/api/meta/insights)
- * e pelo analytics de Loop (app/api/loops/[id]/analytics).
+ * e pelos posts antigos do Loop.
  *
  * Regra: métrica que a Meta não devolveu vem como `null` — NUNCA como 0. Quem
  * grava no banco usa `insightsUpdatePayload`, que omite os nulos, para que uma

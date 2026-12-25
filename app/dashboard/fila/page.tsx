@@ -5,11 +5,12 @@ import Link from "next/link";
 import { ListX, VideoOff } from "lucide-react";
 import { Banner, Button, Dialog, EmptyState, PageHeader, Select, Skeleton } from "@/components/ui";
 import { fmtInt } from "@/components/dashboard/queue-insights/format";
+import { AutoQueueView } from "@/components/dashboard/fila/AutoQueueView";
 import { FilaVideoRow, captionLine } from "@/components/dashboard/fila/FilaVideoRow";
 import { sortFilaVideos } from "@/lib/fila/stats";
 import type { FilaFolderResponse, FilaListResponse, FilaVideo } from "@/lib/fila/types";
 
-// A tela lembra a última pasta (localStorage pode não existir: janela anônima, bloqueio).
+// A tela lembra a última escolha: id da pasta, ou "auto:<id>" numa fila automática (localStorage pode não existir: janela anônima, bloqueio).
 const FOLDER_KEY = "fila:pasta";
 
 function readSavedFolder(): string | null {
@@ -33,6 +34,13 @@ async function readError(res: Response, fallback: string): Promise<string> {
   return body?.error ?? fallback;
 }
 
+const AUTO_PREFIX = "auto:";
+
+/** "24/12": distingue duas filas automáticas da mesma pasta. */
+function dayMonth(iso: string): string {
+  return new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
 /** Atualiza a pausa de um vídeo e o contador do resumo. */
 function withPaused(data: FilaFolderResponse, id: string, pausedAt: string | null): FilaFolderResponse {
   const videos = data.videos.map((v) => (v.id === id ? { ...v, pausedAt } : v));
@@ -40,9 +48,10 @@ function withPaused(data: FilaFolderResponse, id: string, pausedAt: string | nul
 }
 
 /**
- * Aba Fila, no desenho do print de referência: escolhe uma pasta com fila
- * rodando e vê cada vídeo dela com posts, média por post e views nas filas da
- * pasta. O liga/desliga tira o vídeo da fila (Postar e Loop) até ser
+ * Aba Fila. Fila automática do Postar: AutoQueueView, com os vídeos ativos e os
+ * desativados (docs/fila-automatica.md). Fila comum (Modo Ciclo, fila ideal), no
+ * desenho do print de referência: escolhe uma pasta com fila rodando e vê cada vídeo dela com posts, média por post e views nas filas da
+ * pasta. O liga/desliga tira o vídeo da fila até ser
  * reativado. Regras em docs/fila-pausa.md.
  */
 export default function FilaPage() {
@@ -53,7 +62,7 @@ export default function FilaPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState<ReadonlySet<string>>(new Set());
   const [toggleError, setToggleError] = React.useState<string | null>(null);
-  const [preview, setPreview] = React.useState<FilaVideo | null>(null);
+  const [preview, setPreview] = React.useState<Pick<FilaVideo, "id" | "publicUrl" | "caption"> | null>(null);
   // Só a resposta do último pedido entra na tela (troca rápida de pasta).
   const requestRef = React.useRef(0);
 
@@ -64,9 +73,10 @@ export default function FilaPage() {
       if (!res.ok) throw new Error(await readError(res, "Não foi possível carregar as filas. Tente de novo."));
       const next = (await res.json()) as FilaListResponse;
       setList(next);
-      const ids = new Set(next.folders.map((f) => f.id));
+      const autoIds = next.autoQueues.map((q) => AUTO_PREFIX + q.id);
+      const ids = new Set([...autoIds, ...next.folders.map((f) => f.id)]);
       const saved = readSavedFolder();
-      setFolderId(saved && ids.has(saved) ? saved : next.defaultFolderId);
+      setFolderId(saved && ids.has(saved) ? saved : (autoIds[0] ?? next.defaultFolderId));
     } catch (e) {
       setListError((e as Error).message);
     }
@@ -90,7 +100,7 @@ export default function FilaPage() {
   }, [loadList]);
 
   React.useEffect(() => {
-    if (!folderId) return;
+    if (!folderId || folderId.startsWith(AUTO_PREFIX)) return;
     setData(null);
     void loadFolder(folderId);
   }, [folderId, loadFolder]);
@@ -134,7 +144,7 @@ export default function FilaPage() {
       <PageHeader
         eyebrow="Publicação"
         title="Fila"
-        description="Os vídeos da pasta, um por um. Vídeo pausado não sai mais na fila até você ativar de novo."
+        description="Os vídeos que estão na fila e os que saíram dela, um por um."
       />
 
       {listError ? (
@@ -153,11 +163,11 @@ export default function FilaPage() {
           <Skeleton width="min(100%, 28rem)" height="36px" />
           <ListSkeleton />
         </div>
-      ) : list.folders.length === 0 ? (
+      ) : list.folders.length === 0 && list.autoQueues.length === 0 ? (
         <EmptyState
           icon={<ListX size={18} />}
           title="Nenhuma fila rodando"
-          description="Quando uma campanha do Postar ou um Loop estiver rodando numa pasta, os vídeos dela aparecem aqui."
+          description="Crie uma distribuição no Postar: os vídeos ativos e os desativados dela aparecem aqui."
           action={
             <Button asChild size="sm">
               <Link href="/dashboard/postar">Ir para o Postar</Link>
@@ -168,17 +178,25 @@ export default function FilaPage() {
         <>
           <div className="max-w-md">
             <Select
-              label="Pasta da Biblioteca"
+              label="Fila"
               value={folderId ?? ""}
               onChange={(e) => selectFolder(e.target.value)}
-              options={list.folders.map((f) => ({
-                value: f.id,
-                label: `${f.name} · ${f.videoCount === 1 ? "1 vídeo" : `${fmtInt(f.videoCount)} vídeos`}`,
-              }))}
+              options={[
+                ...list.autoQueues.map((q) => ({
+                  value: AUTO_PREFIX + q.id,
+                  label: `${q.folderName} · desde ${dayMonth(q.createdAt)}${q.paused ? " · pausada" : ""}`,
+                })),
+                ...list.folders.map((f) => ({
+                  value: f.id,
+                  label: `${f.name} · ${f.videoCount === 1 ? "1 vídeo" : `${fmtInt(f.videoCount)} vídeos`} · fila comum`,
+                })),
+              ]}
             />
           </div>
 
-          {error ? (
+          {folderId?.startsWith(AUTO_PREFIX) ? (
+            <AutoQueueView key={folderId} queueId={folderId.slice(AUTO_PREFIX.length)} onPreview={setPreview} />
+          ) : error ? (
             <Banner
               tone="danger"
               action={

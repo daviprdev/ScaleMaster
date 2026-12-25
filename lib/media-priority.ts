@@ -475,6 +475,19 @@ export function assignVideos(ctx: PriorityContext): AssignmentResult[] {
 }
 
 /**
+ * Sequência fixa da fila automática (lib/fila/auto): a pasta inteira na ordem da
+ * estratégia escolhida no Postar. Determinística pela seed.
+ */
+export function rankSequence(
+  candidates: VideoCandidate[],
+  strategy: PriorityStrategy,
+  globalUsage: Map<string, number>,
+  seed: string,
+): VideoCandidate[] {
+  return buildRankedPool(candidates, strategy, globalUsage, mulberry32(seed));
+}
+
+/**
  * Validate that a priority strategy value is valid.
  * Returns the strategy if valid, or "least_usage" as safe default.
  */

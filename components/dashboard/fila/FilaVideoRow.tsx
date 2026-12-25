@@ -25,6 +25,9 @@ export function FilaVideoRow({
   disabled,
   onToggle,
   onPreview,
+  position,
+  note,
+  offLabel = "Pausado",
 }: {
   video: FilaVideo;
   /** Salvando o liga/desliga deste vídeo. */
@@ -33,6 +36,11 @@ export function FilaVideoRow({
   disabled: boolean;
   onToggle: (video: FilaVideo) => void;
   onPreview: (video: FilaVideo) => void;
+  /** Lugar na sequência (fila automática). */
+  position?: number;
+  /** Linha embaixo da legenda: por que o vídeo está ou não na fila. */
+  note?: React.ReactNode;
+  offLabel?: string;
 }) {
   const paused = !!video.pausedAt;
   const caption = captionLine(video.caption);
@@ -49,9 +57,18 @@ export function FilaVideoRow({
         <LazyThumb src={video.publicUrl} label={name} className={cn(paused && "opacity-40")} />
       </button>
 
-      <p className={cn("min-w-0 truncate text-sm leading-5", caption && !paused ? "text-ink" : "text-ink-3")}>
-        {caption ?? "Sem legenda"}
-      </p>
+      <div className="min-w-0">
+        <p className={cn("truncate text-sm leading-5", caption && !paused ? "text-ink" : "text-ink-3")}>
+          {position !== undefined && (
+            <span className="mr-2 font-mono text-xs tabular-nums text-ink-3">{position}º</span>
+          )}
+          {caption ?? "Sem legenda"}
+        </p>
+        {note && <p className="mt-0.5 hidden text-xs leading-4 text-ink-3 md:block">{note}</p>}
+      </div>
+
+      {/* No celular a coluna do nome é estreita: a nota ganha a linha inteira. */}
+      {note && <p className="col-span-3 text-xs leading-4 text-ink-3 md:hidden">{note}</p>}
 
       {/* Números: linha de baixo no celular, coluna própria a partir do md. */}
       <dl
@@ -75,7 +92,7 @@ export function FilaVideoRow({
             checked={!paused}
             disabled={busy || disabled}
             onChange={() => onToggle(video)}
-            label={paused ? "Pausado" : "Ativo"}
+            label={paused ? offLabel : "Ativo"}
             aria-label={`Na fila: ${name}`}
           />
         </div>

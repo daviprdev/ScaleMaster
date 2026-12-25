@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { runAutoCampaign } from "@/lib/fila/auto-run";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,8 +20,8 @@ const STATUS_MESSAGES: Record<string, string> = {
 
 // Pausa/retoma uma campanha da aba Postar. Pausar congela só a fila desta
 // campanha: distribute_campaigns.status = 'paused' tira os posts dela da busca
-// do cron publish-scheduled e impede o sync-distribute-accounts de matricular
-// contas novas; os posts continuam 'pending', então contadores, histórico de
+// do cron publish-scheduled e impede o fila-automatica de descartar vídeo e
+// matricular conta nova; os posts continuam 'pending', então contadores, histórico de
 // vídeos e edição seguem funcionando. Retomar desloca os horários pendentes
 // pelo tempo em pausa (RPC resume_distribute_campaign, atômica).
 export async function POST(req: NextRequest) {
@@ -81,6 +82,11 @@ export async function POST(req: NextRequest) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (rescheduled === -1) return conflict();
+
+  // Fila automática: já atualiza vídeos, contas e o próximo post de cada uma
+  // (em campanha comum não faz nada). Falhou, o cron faz em até 2 min.
+  await runAutoCampaign(getSupabaseAdmin(), campaignId).catch((e: Error) =>
+    console.error(`[campaigns/pause] rodada da fila ${campaignId.slice(0, 8)}: ${e.message}`));
 
   return NextResponse.json({ success: true, status: "active", rescheduled });
 }

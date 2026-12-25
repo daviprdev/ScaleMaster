@@ -6,6 +6,9 @@
  * vídeos. Os números de cada vídeo somam os reels publicados por todas as filas
  * rodando da pasta, desde o começo de cada uma (até 30 dias, a mesma janela do
  * Raio-X). Só lê.
+ *
+ * As filas automáticas do Postar (docs/fila-automatica.md) aparecem à parte,
+ * uma a uma (loadAutoQueue): cada uma tem a sua sequência e a sua métrica.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -28,7 +31,17 @@ import {
   type QueueLoop,
 } from "./account-queues";
 import { aggregateFila, type FilaPost, type FilaVideoInput } from "./stats";
-import type { FilaFolder, FilaFolderResponse, FilaListResponse, FilaQueue } from "./types";
+import { MATURE_HOURS, isCut, judgeVideo, queueIntervalMs } from "./auto";
+import { captionFor, loadAutoVideos, loadMemberAccounts, type AutoCampaign } from "./auto-run";
+import type {
+  AutoQueueItem,
+  AutoQueueResponse,
+  AutoVideo,
+  FilaFolder,
+  FilaFolderResponse,
+  FilaListResponse,
+  FilaQueue,
+} from "./types";
 
 const D = 24 * 60 * 60_000;
 /** Mesma janela do Raio-X (QUEUE_POSTS_DAYS): posts desde o começo da fila, até 30 dias. */
@@ -66,7 +79,8 @@ async function loadQueueFolderIds(
   const [campaigns, loops] = await Promise.all([
     campaignIds.length
       ? lim.run(() =>
-          admin.from("distribute_campaigns").select("id, video_folder_id").eq("user_id", userId).in("id", campaignIds),
+          // select("*"): min_views só existe depois de supabase/fila_automatica.sql.
+          admin.from("distribute_campaigns").select("*").eq("user_id", userId).in("id", campaignIds),
         )
       : Promise.resolve({ data: [], error: null }),
     loopIds.length
@@ -77,7 +91,10 @@ async function loadQueueFolderIds(
   if (loops.error) throw new Error(`pastas dos loops: ${loops.error.message}`);
 
   const out = new Map<string, string>();
-  for (const c of (campaigns.data ?? []) as { id: string; video_folder_id: string | null }[]) {
+  for (const c of (campaigns.data ?? []) as {
+    id: string; video_folder_id: string | null; min_views?: number | null;
+  }[]) {
+    if (c.min_views != null) continue; // fila automática: item próprio (loadAutoQueues)
     if (c.video_folder_id) out.set(`postar:${c.id}`, c.video_folder_id);
   }
   for (const l of (loops.data ?? []) as { id: string; folder_id: string | null }[]) {
@@ -110,9 +127,12 @@ async function runningQueuesByFolder(
 /** Seletor da aba: só pastas com fila rodando. */
 export async function loadFilaList(admin: SupabaseClient, userId: string, now: Date): Promise<FilaListResponse> {
   const lim = createLimiter(CONCURRENCY);
-  const byFolder = await runningQueuesByFolder(admin, lim, userId, now);
+  const [byFolder, autoQueues] = await Promise.all([
+    runningQueuesByFolder(admin, lim, userId, now),
+    loadAutoQueues(admin, lim, userId),
+  ]);
   const folderIds = Array.from(byFolder.keys());
-  if (!folderIds.length) return { folders: [], defaultFolderId: null };
+  if (!folderIds.length) return { folders: [], defaultFolderId: null, autoQueues };
 
   const [names, counts] = await Promise.all([
     lim.run(() => admin.from("library_folders").select("id, name").eq("user_id", userId).in("id", folderIds)),
@@ -143,7 +163,131 @@ export async function loadFilaList(admin: SupabaseClient, userId: string, now: D
     });
   });
 
-  return { folders, defaultFolderId: folders[0]?.id ?? null };
+  return { folders, defaultFolderId: folders[0]?.id ?? null, autoQueues };
+}
+
+// ---------------------------------------------------------------------------
+// Filas automáticas do Postar
+// ---------------------------------------------------------------------------
+
+/** Filas automáticas ativas e pausadas, a mais nova primeiro. Sem o SQL aplicado: nenhuma. */
+async function loadAutoQueues(admin: SupabaseClient, lim: Limiter, userId: string): Promise<AutoQueueItem[]> {
+  const { data, error } = await lim.run(() =>
+    admin
+      .from("distribute_campaigns")
+      .select("id, status, video_folder_id, created_at, min_views")
+      .eq("user_id", userId)
+      .in("status", ["active", "paused"])
+      .not("min_views", "is", null)
+      .order("created_at", { ascending: false }),
+  );
+  if (error) {
+    if (isMissingSchemaError(error)) return [];
+    throw new Error(`filas automáticas: ${error.message}`);
+  }
+  const rows = (data ?? []) as { id: string; status: string; video_folder_id: string; created_at: string }[];
+  if (!rows.length) return [];
+  const names = await lim.run(() =>
+    admin
+      .from("library_folders")
+      .select("id, name")
+      .eq("user_id", userId)
+      .in("id", Array.from(new Set(rows.map((r) => r.video_folder_id)))),
+  );
+  if (names.error) throw new Error(`pastas: ${names.error.message}`);
+  const nameById = new Map(((names.data ?? []) as { id: string; name: string | null }[]).map((f) => [f.id, f.name]));
+  return rows.map((r) => ({
+    id: r.id,
+    folderName: nameById.get(r.video_folder_id)?.trim() || "Sem nome",
+    paused: r.status === "paused",
+    createdAt: r.created_at,
+  }));
+}
+
+/** Uma fila automática com a sequência e o estado de cada vídeo. null = não existe ou não é do usuário. */
+export async function loadAutoQueue(
+  admin: SupabaseClient,
+  userId: string,
+  campaignId: string,
+): Promise<AutoQueueResponse | null> {
+  if (!UUID_RE.test(campaignId)) return null;
+  const { data, error } = await admin
+    .from("distribute_campaigns")
+    .select("*")
+    .eq("id", campaignId)
+    .eq("user_id", userId)
+    .in("status", ["active", "paused"])
+    .maybeSingle();
+  if (error) throw new Error(`fila: ${error.message}`);
+  const campaign = data as (AutoCampaign & { created_at: string }) | null;
+  if (!campaign || campaign.min_views == null) return null;
+
+  const lim = createLimiter(CONCURRENCY);
+  const [folderRes, rows, videos, members, nextRes] = await Promise.all([
+    lim.run(() => admin.from("library_folders").select("name").eq("id", campaign.video_folder_id).maybeSingle()),
+    loadAutoVideos(admin, campaignId),
+    fetchPaged<VideoDb>(admin, lim, "videos_library", "id, public_url, caption, created_at, queue_paused_at", (q) =>
+      q.eq("folder_id", campaign.video_folder_id).eq("user_id", userId),
+    ),
+    loadMemberAccounts(admin, campaign),
+    lim.run(() =>
+      admin
+        .from("scheduled_posts")
+        .select("scheduled_at")
+        .eq("campaign_id", campaignId)
+        .eq("status", "pending")
+        .order("scheduled_at", { ascending: true })
+        .limit(1),
+    ),
+  ]);
+  if (nextRes.error) throw new Error(`próximo post: ${nextRes.error.message}`);
+
+  const enrolled = new Set(campaign.enrolled_account_ids ?? []);
+  const accountCount = members.filter(
+    (a) => enrolled.has(a.id) && a.is_active === true && a.health_status !== "error",
+  ).length;
+  const videoById = new Map(videos.map((v) => [v.id, v]));
+
+  const out: AutoVideo[] = [];
+  for (const r of rows) {
+    const video = videoById.get(r.video_id);
+    // Saiu da pasta: não é mais desta fila.
+    if (!video) continue;
+    const countedPosts = Number(r.mature_posts);
+    const judgement = judgeVideo(
+      { maturePosts: countedPosts, matureViews: Number(r.mature_views) },
+      campaign.min_views,
+    );
+    const base = {
+      id: r.video_id,
+      publicUrl: video.public_url ?? null,
+      caption: captionPreview(video.caption),
+      position: r.position + 1,
+      posts: Number(r.posts),
+      views: Number(r.views),
+      countedPosts,
+      avgViews: judgement.avg,
+    };
+    if (r.paused_at) out.push({ ...base, state: "off", since: r.paused_at });
+    else if (video.queue_paused_at) out.push({ ...base, state: "off", since: video.queue_paused_at });
+    else if (isCut(judgement, !!r.cut_at)) out.push({ ...base, state: "cut", since: r.cut_at });
+    else if (!video.public_url || captionFor(campaign, video) === null) out.push({ ...base, state: "blocked", since: null });
+    else out.push({ ...base, state: judgement.verdict === "evaluating" ? "evaluating" : "approved", since: null });
+  }
+
+  return {
+    id: campaign.id,
+    folderName: (folderRes.data as { name?: string | null } | null)?.name?.trim() || "Sem nome",
+    paused: campaign.status === "paused",
+    createdAt: campaign.created_at,
+    minViews: campaign.min_views,
+    postsPerDay: campaign.posts_per_day,
+    intervalMinutes: queueIntervalMs(campaign.posts_per_day) / 60_000,
+    accountCount,
+    matureHours: MATURE_HOURS,
+    nextAt: ((nextRes.data ?? []) as { scheduled_at: string }[])[0]?.scheduled_at ?? null,
+    videos: out,
+  };
 }
 
 interface VideoDb {
@@ -256,7 +400,7 @@ export async function loadFilaFolder(
 }
 
 // ---------------------------------------------------------------------------
-// Contas em fila — o verde dos seletores de contas do Postar e do Loop
+// Contas em fila — o verde do seletor de contas do Postar
 // ---------------------------------------------------------------------------
 
 interface QueueAccountDb {
@@ -273,6 +417,9 @@ interface QueueCampaignDb {
   video_folder_id: string | null;
   video_count: number | null;
   burst_mode: boolean | null;
+  min_views?: number | null;
+  account_ids?: string[] | null;
+  enrolled_account_ids?: string[] | null;
 }
 
 interface QueueLoopDb {
@@ -335,7 +482,7 @@ export async function loadAccountQueues(admin: SupabaseClient, userId: string): 
     lim.run(() =>
       admin
         .from("distribute_campaigns")
-        .select("id, status, account_folder_ids, video_folder_id, video_count, burst_mode")
+        .select("*") // sem listar as colunas da fila automática: antes do SQL elas não existem
         .eq("user_id", userId)
         .in("status", ["active", "paused"]),
     ),
@@ -414,6 +561,9 @@ export async function loadAccountQueues(admin: SupabaseClient, userId: string): 
       burstMode: c.burst_mode === true,
       maxVideos: folderCount == null ? null : videoCount < 0 ? folderCount : Math.min(videoCount, folderCount),
       states: states[i],
+      ...(c.min_views != null
+        ? { auto: { accountIds: new Set(c.account_ids ?? []), enrolledIds: new Set(c.enrolled_account_ids ?? []) } }
+        : {}),
     };
   });
   const loops: QueueLoop[] = loopRows.map((l) => ({
@@ -434,8 +584,8 @@ export async function loadAccountQueues(admin: SupabaseClient, userId: string): 
 }
 
 /**
- * Guarda das filas que puxam conta sozinhas pela pasta (campanha sincronizada
- * do Postar, Loop em modo pasta): das contas que vão entrar AGORA em `self`
+ * Guarda das filas que puxam conta sozinhas pela pasta (fila automática do
+ * Postar): das contas que vão entrar AGORA em `self`
  * (ainda não postaram nela), as que já postam por outra fila — essas não são
  * puxadas. Fail-open: erro de leitura → nenhuma barrada (comportamento antigo).
  */

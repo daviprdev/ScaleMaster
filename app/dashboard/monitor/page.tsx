@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   CheckCircle2, Clock, AlertTriangle, Loader2, RefreshCw,
-  Radio, Zap, TrendingUp, XCircle, Activity, Heart, Layers,
+  Zap, TrendingUp, XCircle, Activity, Heart,
   BarChart2, Send, Eye, MessageCircle, Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -13,28 +13,6 @@ import { cn } from "@/lib/utils";
 
 interface TimelineEntry { account_username: string; at: string; media_id: string | null }
 interface UpcomingEntry { account_username: string; at: string; retry_count?: number }
-
-// ── Loop Types ─────────────────────────────────────────────────────────────────
-
-interface AccountStatus {
-  id: string; username: string; display_name: string | null; health_status: string;
-  in_active_loop: boolean; loop_name: string | null;
-  container_status: "published" | "pending" | "publishing" | "error" | "none";
-  last_published_at: string | null; last_media_id: string | null;
-  next_publish_at: string | null; pending_since: string | null;
-  retry_count: number; last_error: string | null;
-  published_24h: number; errors_24h: number;
-}
-
-interface LoopMonitorData {
-  metrics: {
-    published_24h: number; pending: number; errors_24h: number;
-    next_publish_in_ms: number | null; active_loops: number;
-  };
-  accounts: AccountStatus[];
-  timeline: { published: TimelineEntry[]; upcoming: UpcomingEntry[] };
-  last_updated: string;
-}
 
 // ── Campaign Types ─────────────────────────────────────────────────────────────
 
@@ -93,14 +71,6 @@ function fmtNum(n: number): string {
   if (n >= 1_000)     return `${(n / 1_000).toFixed(1)}k`;
   return String(n);
 }
-
-const LOOP_STATUS_CONFIG = {
-  published:  { label: "Publicado",   color: "text-link",  bg: "bg-primary/10",  border: "border-primary/25",  dot: "bg-primary"  },
-  pending:    { label: "Aguardando",  color: "text-primary-2", bg: "bg-primary-2/10", border: "border-primary-2/25", dot: "bg-primary-2" },
-  publishing: { label: "Publicando",  color: "text-warning",         bg: "bg-warning-soft",         border: "border-warning/25",         dot: "bg-warning"          },
-  error:      { label: "Erro",        color: "text-danger",           bg: "bg-danger-soft",           border: "border-danger/25",           dot: "bg-danger"            },
-  none:       { label: "Sem atividade", color: "text-ink-3",        bg: "bg-surface-raised",         border: "border-line",         dot: "bg-line-control/30"           },
-};
 
 // ── Shared Components ──────────────────────────────────────────────────────────
 
@@ -264,84 +234,6 @@ function Timeline({ published, upcoming }: { published: TimelineEntry[]; upcomin
         </div>
       )}
     </div>
-  );
-}
-
-// ── Loop Account Card ──────────────────────────────────────────────────────────
-
-function LoopAccountCard({ acc }: { acc: AccountStatus }) {
-  const cfg = LOOP_STATUS_CONFIG[acc.container_status];
-  const [expanded, setExpanded] = useState(false);
-  const hasError = acc.container_status === "error" || acc.health_status === "error";
-  const errorMsg = acc.last_error ?? (acc.health_status === "error" ? "Conta marcada como erro" : null);
-
-  return (
-    <motion.div layout className={cn("glass-card p-4 border flex flex-col gap-3 cursor-default", cfg.border, hasError && "border-danger/25")}>
-      <div className="flex items-start gap-3">
-        <div className="relative">
-          <Avatar username={acc.username} size="md" />
-          <span className={cn("absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-black", hasError ? "bg-danger" : cfg.dot)} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <p className="text-sm font-semibold text-ink truncate">@{acc.username}</p>
-            {acc.in_active_loop && (
-              <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-info-soft border border-primary/20">
-                <Radio size={8} className="text-link animate-pulse" />
-                <span className="text-[9px] text-link">{acc.loop_name ?? "Loop"}</span>
-              </span>
-            )}
-          </div>
-          {acc.display_name && <p className="text-[10px] text-ink-3 truncate">{acc.display_name}</p>}
-        </div>
-        <span className={cn("shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border",
-          hasError ? "text-danger bg-danger-soft border-danger/25" : cn(cfg.color, cfg.bg, cfg.border))}>
-          {acc.container_status === "published"  && <CheckCircle2 size={10} />}
-          {acc.container_status === "pending"    && <Clock size={10} className="animate-pulse" />}
-          {acc.container_status === "publishing" && <Loader2 size={10} className="animate-spin" />}
-          {(acc.container_status === "error" || hasError) && <AlertTriangle size={10} />}
-          {acc.container_status === "none" && !hasError && <Zap size={10} />}
-          {hasError ? "Erro" : cfg.label}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-        <div className="flex flex-col gap-0.5 px-3 py-2 rounded-xl bg-surface-raised border border-line">
-          <span className="text-ink-3 text-[9px] uppercase tracking-wider">Último post</span>
-          <span className={cn("font-medium", acc.last_published_at ? "text-link" : "text-ink-3")}>
-            {timeAgo(acc.last_published_at)}
-          </span>
-        </div>
-        <div className="flex flex-col gap-0.5 px-3 py-2 rounded-xl bg-surface-raised border border-line">
-          <span className="text-ink-3 text-[9px] uppercase tracking-wider">
-            {acc.container_status === "pending" ? "Próximo" : "Postados 24h"}
-          </span>
-          {acc.container_status === "pending" ? (
-            <span className="font-medium text-primary-2">{timeIn(acc.next_publish_at)}</span>
-          ) : (
-            <span className={cn("font-medium", acc.published_24h > 0 ? "text-link" : "text-ink-3")}>
-              {acc.published_24h}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {hasError && errorMsg && (
-        <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-danger-soft border border-danger/15 cursor-pointer" onClick={() => setExpanded(e => !e)}>
-          <AlertTriangle size={11} className="text-danger shrink-0 mt-0.5" />
-          <div className="min-w-0 flex-1">
-            <p className={cn("text-[10px] text-danger/80 leading-relaxed", !expanded && "line-clamp-1")}>{errorMsg}</p>
-            {errorMsg.length > 60 && <p className="text-[9px] text-danger/50 mt-0.5">{expanded ? "▲ ocultar" : "▼ ver tudo"}</p>}
-          </div>
-        </div>
-      )}
-
-      {acc.container_status === "pending" && acc.retry_count > 0 && (
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-warning-soft border border-warning/15">
-          <span className="text-[10px] text-warning/70">Tentativa #{acc.retry_count + 1} · {timeIn(acc.next_publish_at)}</span>
-        </div>
-      )}
-    </motion.div>
   );
 }
 
@@ -546,186 +438,7 @@ function CampaignAccountCard({ acc }: { acc: CampaignAccountStatus }) {
 
 // ── Filter Tabs ────────────────────────────────────────────────────────────────
 
-type LoopFilter = "all" | "published" | "pending" | "error";
 type CampaignFilter = "all" | "active" | "overdue" | "error" | "completed";
-
-// ── Loop View ──────────────────────────────────────────────────────────────────
-
-function LoopView() {
-  const [data, setData] = useState<LoopMonitorData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [countdown, setCountdown] = useState(15);
-  const [filter, setFilter] = useState<LoopFilter>("all");
-  const [updatedAt, setUpdatedAt] = useState("");
-
-  const fetchData = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const res = await fetch("/api/loop/monitor");
-      if (!res.ok) return;
-      const d = await res.json() as LoopMonitorData;
-      setData(d);
-      setCountdown(15);
-      setUpdatedAt(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
-    } catch { /* silent */ }
-    finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { fetchData(); }, [fetchData]);
-  useEffect(() => {
-    const r = setInterval(() => fetchData(true), 15_000);
-    const t = setInterval(() => setCountdown(c => c <= 1 ? 15 : c - 1), 1_000);
-    return () => { clearInterval(r); clearInterval(t); };
-  }, [fetchData]);
-
-  if (loading && !data) {
-    return <div className="flex items-center justify-center h-64"><Loader2 size={24} className="animate-spin text-primary-2" /></div>;
-  }
-
-  const m = data?.metrics ?? { published_24h: 0, pending: 0, errors_24h: 0, next_publish_in_ms: null, active_loops: 0 };
-  const allAccounts = data?.accounts ?? [];
-
-  const LOOP_FILTERS = [
-    { key: "all" as const,       label: "Todas",      color: "text-ink-2"          },
-    { key: "published" as const, label: "Publicado",  color: "text-link"   },
-    { key: "pending" as const,   label: "Aguardando", color: "text-primary-2" },
-    { key: "error" as const,     label: "Erro",       color: "text-danger"           },
-  ];
-
-  const filtered = filter === "all" ? allAccounts
-    : filter === "error" ? allAccounts.filter(a => a.container_status === "error")
-    : allAccounts.filter(a => a.container_status === filter);
-
-  const byRecent = (a: AccountStatus, b: AccountStatus) => {
-    if (a.last_published_at && b.last_published_at)
-      return new Date(b.last_published_at).getTime() - new Date(a.last_published_at).getTime();
-    if (a.last_published_at) return -1;
-    if (b.last_published_at) return 1;
-    return 0;
-  };
-
-  const sorted = [...filtered].sort(byRecent);
-
-  const groups: { loopName: string | null; accounts: AccountStatus[] }[] = [];
-  if (filter === "all") {
-    const map = new Map<string, AccountStatus[]>();
-    for (const acc of sorted) {
-      const key = acc.loop_name ?? "__none__";
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(acc);
-    }
-    const keys = [...map.keys()].sort((a, b) => {
-      if (a === "__none__") return 1;
-      if (b === "__none__") return -1;
-      return a.localeCompare(b);
-    });
-    for (const k of keys) groups.push({ loopName: k === "__none__" ? null : k, accounts: map.get(k)! });
-  }
-
-  const counts = {
-    all:       allAccounts.length,
-    published: allAccounts.filter(a => a.container_status === "published").length,
-    pending:   allAccounts.filter(a => a.container_status === "pending").length,
-    error:     allAccounts.filter(a => a.container_status === "error").length,
-  };
-
-  return (
-    <div className="space-y-6">
-      {/* Sub-header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-50" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-primary" />
-          </span>
-          <p className="text-xs text-ink-3">
-            {updatedAt ? `Atualizado ${updatedAt}` : "Carregando..."}
-            {" · "}auto em <span className="tabular-nums text-ink-2">{countdown}s</span>
-          </p>
-        </div>
-        <button onClick={() => fetchData(true)}
-          className="flex items-center gap-2 px-3 py-2 rounded-xl border border-line bg-surface-raised text-xs text-ink-3 hover:text-ink-2 hover:border-line transition-all">
-          <RefreshCw size={12} />Atualizar
-        </button>
-      </div>
-
-      {/* Metrics */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        <MetricCard label="Publicados" sub="últimas 24h" value={m.published_24h} color="green" icon={CheckCircle2} />
-        <MetricCard label="Na fila" sub="aguardando" value={m.pending} color="cyan" icon={Clock} />
-        <MetricCard label="Erros" sub="últimas 24h" value={m.errors_24h} color="red" icon={XCircle} />
-        <MetricCard label="Próxima postagem" sub="countdown" value="" color="amber" icon={TrendingUp}
-          extra={<p className="text-sm font-bold text-warning tabular-nums"><Countdown ms={m.next_publish_in_ms} /></p>} />
-        <MetricCard label="Loops ativos" sub="em execução" value={m.active_loops} color="blue" icon={Radio} />
-      </div>
-
-      {data && <Timeline published={data.timeline.published} upcoming={data.timeline.upcoming} />}
-
-      {/* Filter + Grid */}
-      <div>
-        <div className="flex items-center gap-1 mb-4 overflow-x-auto no-scrollbar pb-1">
-          {LOOP_FILTERS.map(f => (
-            <button key={f.key} onClick={() => setFilter(f.key)}
-              className={cn("flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap",
-                filter === f.key ? "bg-line-control/20 border border-line text-ink" : "text-ink-3 hover:text-ink-2 hover:bg-surface-raised")}>
-              <span className={f.color}>{f.label}</span>
-              {counts[f.key] > 0 && (
-                <span className={cn("text-[9px] px-1.5 py-0.5 rounded-full tabular-nums",
-                  filter === f.key ? "bg-line-control/20 text-ink-2" : "bg-surface-hover text-ink-3")}>
-                  {counts[f.key]}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-
-        {sorted.length === 0 ? (
-          <div className="glass-card p-12 flex flex-col items-center justify-center text-center">
-            <Zap size={22} className="text-ink-3 mb-3" />
-            <p className="text-sm text-ink-3">Nenhuma conta com este status</p>
-          </div>
-        ) : filter === "all" ? (
-          <div className="space-y-6">
-            {groups.map(({ loopName, accounts: groupAccs }) => (
-              <div key={loopName ?? "__none__"}>
-                <div className="flex items-center gap-2 mb-3">
-                  <Radio size={11} className={loopName ? "text-primary-2/60" : "text-ink-3"} />
-                  <span className={cn("text-[11px] font-bold uppercase tracking-widest",
-                    loopName ? "text-primary-2/70" : "text-ink-3")}>
-                    {loopName ?? "Sem loop"}
-                  </span>
-                  <span className="text-[10px] text-ink-3">{groupAccs.length}</span>
-                  <div className="flex-1 h-px bg-surface-hover" />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
-                  <AnimatePresence mode="popLayout">
-                    {groupAccs.map((acc, i) => (
-                      <motion.div key={acc.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: i * 0.03, duration: 0.2 }}>
-                        <LoopAccountCard acc={acc} />
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
-            <AnimatePresence mode="popLayout">
-              {sorted.map((acc, i) => (
-                <motion.div key={acc.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: i * 0.03, duration: 0.2 }}>
-                  <LoopAccountCard acc={acc} />
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 // ── Campaign View ──────────────────────────────────────────────────────────────
 
@@ -875,59 +588,14 @@ function CampaignView() {
 
 // ── Page ───────────────────────────────────────────────────────────────────────
 
-type MainTab = "loop" | "campanhas";
-
 export default function MonitorPage() {
-  const [tab, setTab] = useState<MainTab>("loop");
-
   return (
     <div className="space-y-6 max-w-full">
-      {/* Header */}
       <div>
         <h1 className="page-title">Monitor de Postagens</h1>
-        <p className="page-subtitle mt-1">Acompanhe loops e campanhas em tempo real</p>
+        <p className="page-subtitle mt-1">Acompanhe as campanhas em tempo real</p>
       </div>
-
-      {/* Main Tabs */}
-      <div className="flex items-center gap-1 p-1 rounded-2xl bg-surface-raised border border-line w-fit">
-        <button
-          onClick={() => setTab("loop")}
-          className={cn(
-            "flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all",
-            tab === "loop"
-              ? "bg-line-control/20 border border-line text-ink"
-              : "text-ink-3 hover:text-ink-2"
-          )}
-        >
-          <Radio size={14} className={tab === "loop" ? "text-link" : "text-ink-3"} />
-          Loop
-        </button>
-        <button
-          onClick={() => setTab("campanhas")}
-          className={cn(
-            "flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all",
-            tab === "campanhas"
-              ? "bg-line-control/20 border border-line text-ink"
-              : "text-ink-3 hover:text-ink-2"
-          )}
-        >
-          <Send size={14} className={tab === "campanhas" ? "text-primary-2" : "text-ink-3"} />
-          Campanhas
-        </button>
-      </div>
-
-      {/* Tab Content */}
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={tab}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.18 }}
-        >
-          {tab === "loop" ? <LoopView /> : <CampaignView />}
-        </motion.div>
-      </AnimatePresence>
+      <CampaignView />
     </div>
   );
 }

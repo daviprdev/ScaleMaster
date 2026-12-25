@@ -187,14 +187,11 @@ async function main() {
 
   console.log("\n== 1b. Propagação e snapshot da escolha ==\n");
 
-  const loops = src("app/api/cron/process-loops/route.ts");
   const publishScheduled = src("app/api/cron/publish-scheduled/route.ts");
   const distribute = src("app/api/posts/distribute/route.ts");
   const clone = src("app/api/clone/create/route.ts");
-  const syncDistribute = src("app/api/cron/sync-distribute-accounts/route.ts");
+  const filaAuto = src("lib/fila/auto-run.ts");
 
-  check("TESTE 5: Loop grava o valor usado no pending_container (snapshot)",
-    loops.includes("share_to_feed: shareToFeed") && loops.includes("loop.share_to_feed"));
   check("TESTE 5: publish-scheduled lê a escolha DO POST, nunca da configuração",
     publishScheduled.includes("post.share_to_feed") &&
       !publishScheduled.includes('from("loops")') &&
@@ -203,14 +200,13 @@ async function main() {
     clone.includes("share_to_feed:") && clone.includes('typeof body.share_to_feed === "boolean"'));
   check("TESTE 7: Postar persiste a escolha no post e na campanha sincronizada",
     (distribute.match(/share_to_feed/g) ?? []).length >= 3);
-  check("Campanha sincronizada copia a escolha para contas novas",
-    syncDistribute.includes("share_to_feed:"));
+  check("Fila automática copia a escolha para cada post, inclusive de conta nova",
+    filaAuto.includes("share_to_feed: typeof campaign.share_to_feed"));
   check("Nenhum fluxo de Stories envia share_to_feed",
     !src("app/api/cron/story-templates/route.ts").includes("share_to_feed") &&
       !src("app/api/posts/stories/post-now/route.ts").includes("share_to_feed"));
-  check("UI existe nas 3 telas ativas (Postar, Loop, Clonar)",
+  check("UI existe nas 2 telas ativas (Postar, Clonar)",
     src("app/dashboard/postar/page.tsx").includes("ReelPlacementSelector") &&
-      src("app/dashboard/loop/page.tsx").includes("ReelPlacementSelector") &&
       src("app/dashboard/clone/page.tsx").includes("ReelPlacementSelector"));
   check("Log [meta-reel] antes da criação do container, sem token",
     /\[meta-reel\] share_to_feed=/.test(src("lib/meta-publish.ts")));

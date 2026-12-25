@@ -107,7 +107,7 @@ async function main() {
   const pollClone = src("app/api/clone/search/poll/route.ts");
   const saveLib = src("app/api/inspirations/save-to-library/route.ts");
   const distribute = src("app/api/posts/distribute/route.ts");
-  const loops = src("app/api/cron/process-loops/route.ts");
+  const filaAuto = src("lib/fila/auto-run.ts");
   const cloneCreate = src("app/api/clone/create/route.ts");
   const publishNow = src("app/api/posts/publish/route.ts");
   const publishSched = src("app/api/cron/publish-scheduled/route.ts");
@@ -238,8 +238,8 @@ async function main() {
     /!resolucao\.validation\.valid[\s\S]{0,400}status: 400/.test(cloneCreate));
   check("TESTE 13: publicação imediata devolve erro antes da Meta",
     /!resolucao\.validation\.valid[\s\S]{0,400}status: 400/.test(publishNow));
-  check("TESTE 13: Loop registra erro e pula a conta, sem cortar",
-    loops.includes("captionRejectionMessage") && loops.includes("recordContainerError"));
+  check("TESTE 13: fila automática deixa o vídeo de fora, sem cortar",
+    filaAuto.includes("resolved.validation.valid ? resolved.caption : null"));
 
   // ══════════════════════════════════════════════════════════════════════════
   console.log("\n== 4. Hashtags e @menções (opcionais) ==\n");
@@ -364,15 +364,12 @@ async function main() {
   // ══════════════════════════════════════════════════════════════════════════
   console.log("\n== 7. Snapshot no post concreto ==\n");
 
-  check("TESTE 8: Loop resolve a legenda com o vídeo já escolhido",
-    /resolveCaption\(\{[\s\S]{0,200}originalCaption: assignment\.video\.caption/.test(loops));
-  // P1 CORREÇÃO: O SELECT agora inclui `views` (Entrega 1 — prioridade por views).
-  // O teste verifica que `caption` está presente (necessário para resolver legenda),
-  // não a lista exata de campos, para acomodar adições legítimas.
-  check("TESTE 8: o SELECT do Loop traz a legenda de cada vídeo",
-    /\.select\("[^"]*caption[^"]*"\)/.test(loops) && loops.includes("public_url"));
-  check("TESTE 8: o texto vai para o container (snapshot por conta+vídeo)",
-    loops.includes("caption,") && loops.includes("caption_mode: normalizeCaptionMode(loop.caption_mode)"));
+  check("TESTE 8: fila automática resolve a legenda com o vídeo já escolhido",
+    /originalCaption: video\.caption/.test(filaAuto) && filaAuto.includes("captionFor(campaign, video)"));
+  check("TESTE 8: o SELECT da fila automática traz a legenda de cada vídeo",
+    /\.select\("[^"]*caption[^"]*"\)/.test(filaAuto) && filaAuto.includes("public_url"));
+  check("TESTE 8: o modo da legenda vai junto para o post",
+    filaAuto.includes("caption_mode: captionMode"));
   check("TESTE 8: Postar resolve por vídeo dentro do laço",
     /for \(let vi = 0[\s\S]{0,2500}originalCaption: video\.caption/.test(distribute));
   check("TESTE 8: cada linha de scheduled_posts leva a legenda resolvida",
@@ -446,13 +443,13 @@ async function main() {
 
   // Performance
   check("PERF: nenhuma chamada ao Apify no caminho de publicação",
-    !/apify/i.test(semComentarios(loops)) &&
+    !/apify/i.test(semComentarios(filaAuto)) &&
     !/apify/i.test(semComentarios(distribute)));
 
   // Pipeline de vídeo intocado
   console.log("\n== 9. Mídia intocada ==\n");
   check("video_processing_mode segue independente da legenda",
-    loops.includes("normalizeProcessingMode") && distribute.includes("normalizeProcessingMode"));
+    filaAuto.includes("normalizeProcessingMode") && distribute.includes("normalizeProcessingMode"));
   check("a lib de legendas não importa nada de vídeo/FFmpeg",
     !/ffmpeg|video-processing|video-effects|storage/i
       .test(semComentarios(src("lib/reel-captions.ts"))));
@@ -618,9 +615,8 @@ async function main() {
   const arquivosDeCaption = [
     "lib/meta-publish.ts", "lib/reel-captions.ts", "lib/scraped-reel.ts",
     "app/api/posts/distribute/route.ts", "app/api/posts/publish/route.ts",
-    "app/api/clone/create/route.ts", "app/api/cron/process-loops/route.ts",
+    "app/api/clone/create/route.ts", "lib/fila/auto-run.ts",
     "app/api/cron/publish-scheduled/route.ts",
-    "app/api/cron/sync-distribute-accounts/route.ts",
     "app/api/inspirations/save-to-library/route.ts",
   ];
   for (const arq of arquivosDeCaption) {

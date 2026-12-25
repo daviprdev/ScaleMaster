@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Activity, CheckCircle2, Clock, AlertTriangle, Loader2,
-  Zap, Users, RefreshCw, Radio, Ban, Inbox,
+  Zap, Users, RefreshCw, Ban, Inbox,
   BarChart3, TrendingUp, XCircle, Play, ChevronDown, ChevronUp,
   Terminal, Info,
 } from "lucide-react";
@@ -43,7 +43,6 @@ interface PerAccountStat {
   pending: number;
   posted_24h: number;
   errors_24h: number;
-  has_active_loop: boolean;
 }
 
 interface QueueStats {
@@ -64,15 +63,13 @@ interface DiagResult {
     zombie_posts: { id: string; scheduled_at: string }[];
     failed: number;
   };
-  pending_containers: number;
   recent_failures: { id: string; error_message: string | null; scheduled_at: string }[];
 }
 
 interface ForceRunResult {
   ok: boolean;
   triggered_at: string;
-  process_loops: Record<string, unknown>;
-  publish_pending: Record<string, unknown>;
+  fila_automatica: Record<string, unknown>;
   publish_scheduled: Record<string, unknown>;
 }
 
@@ -160,7 +157,6 @@ function DiagPanel({ diag }: { diag: DiagResult }) {
           { label: "Elegíveis agora",    value: sp.eligible_now,     color: "text-success" },
           { label: "Data futura",        value: sp.future_dated,     color: "text-warning"   },
           { label: "Em publicação",      value: sp.stuck_publishing, color: "text-link"    },
-          { label: "Containers pendentes", value: diag.pending_containers, color: "text-link" },
           { label: "Falhas acumuladas",  value: sp.failed,           color: "text-danger"     },
         ].map(row => (
           <div key={row.label} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-surface-raised border border-line">
@@ -223,13 +219,8 @@ function ForceRunPanel({ result }: { result: ForceRunResult }) {
     queue_future?: number; queue_failed_total?: number; error?: string;
   };
 
-  const pending = result.publish_pending as {
-    published?: number; in_progress?: number; expired?: number;
-    errors?: number; error?: string;
-  };
-
-  const loops = result.process_loops as {
-    processed?: number; skipped?: number; errors?: number; error?: string;
+  const fila = result.fila_automatica as {
+    queues?: number; created?: number; cut?: number; new_accounts?: number; error?: string;
   };
 
   return (
@@ -255,31 +246,17 @@ function ForceRunPanel({ result }: { result: ForceRunResult }) {
         )}
       </div>
 
-      {/* publish-pending containers */}
+      {/* fila-automatica */}
       <div className="px-3 py-2.5 rounded-lg bg-surface-raised border border-line space-y-1">
-        <p className="text-ink-2 text-[10px] uppercase tracking-wider mb-2">Containers de loop</p>
-        {pending.error ? (
-          <p className="text-danger">{pending.error}</p>
+        <p className="text-ink-2 text-[10px] uppercase tracking-wider mb-2">Filas automáticas</p>
+        {fila.error ? (
+          <p className="text-danger">{fila.error}</p>
         ) : (
           <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-            <span className="text-ink-3">Publicados</span><span className="text-success font-bold">{pending.published ?? 0}</span>
-            <span className="text-ink-3">Processando</span><span className="text-warning font-bold">{pending.in_progress ?? 0}</span>
-            <span className="text-ink-3">Expirados</span><span className="text-ink-3">{pending.expired ?? 0}</span>
-            <span className="text-ink-3">Erros</span><span className="text-danger font-bold">{pending.errors ?? 0}</span>
-          </div>
-        )}
-      </div>
-
-      {/* process-loops */}
-      <div className="px-3 py-2.5 rounded-lg bg-surface-raised border border-line space-y-1">
-        <p className="text-ink-2 text-[10px] uppercase tracking-wider mb-2">Motor de loops</p>
-        {loops.error ? (
-          <p className="text-danger">{loops.error}</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-            <span className="text-ink-3">Processados</span><span className="text-success font-bold">{loops.processed ?? 0}</span>
-            <span className="text-ink-3">Pulados</span><span className="text-ink-3">{loops.skipped ?? 0}</span>
-            <span className="text-ink-3">Erros</span><span className="text-danger font-bold">{loops.errors ?? 0}</span>
+            <span className="text-ink-3">Filas</span><span className="text-link font-bold">{fila.queues ?? 0}</span>
+            <span className="text-ink-3">Posts agendados</span><span className="text-success font-bold">{fila.created ?? 0}</span>
+            <span className="text-ink-3">Vídeos descartados</span><span className="text-warning font-bold">{fila.cut ?? 0}</span>
+            <span className="text-ink-3">Contas novas</span><span className="text-ink-2">{fila.new_accounts ?? 0}</span>
           </div>
         )}
       </div>
@@ -608,7 +585,7 @@ export default function QueuePage() {
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-ink">Contas fora da fila</h2>
-                <p className="text-[10px] text-ink-3">sem postagens agendadas ou loop ativo</p>
+                <p className="text-[10px] text-ink-3">sem postagens agendadas</p>
               </div>
               <span className="ml-auto px-2 py-0.5 rounded-full bg-warning-soft border border-warning/20 text-[10px] text-warning tabular-nums">
                 {stats!.idle_accounts.length}
@@ -664,12 +641,6 @@ export default function QueuePage() {
                         <p className="text-[11px] text-ink-3 truncate">{acc.display_name}</p>
                       )}
                     </div>
-                    {acc.has_active_loop && (
-                      <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-info-soft border border-primary/25 flex-shrink-0">
-                        <Radio size={9} className="text-link animate-pulse" />
-                        <span className="text-[10px] text-link font-medium">Loop</span>
-                      </div>
-                    )}
                   </div>
 
                   {/* Stats grid */}
@@ -731,7 +702,7 @@ export default function QueuePage() {
           </div>
           <p className="text-sm text-ink-3 font-medium">Fila vazia</p>
           <p className="text-xs text-ink-3/50 mt-1 max-w-xs">
-            Nenhuma conta com itens na fila. Crie um loop ou agende um post para começar.
+            Nenhuma conta com itens na fila. Crie uma fila no Postar para começar.
           </p>
         </motion.div>
       )}

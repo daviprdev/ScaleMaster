@@ -37,10 +37,6 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
     title: "Analytics",
     subtitle: "Métricas reais dos posts publicados via Meta API",
   },
-  "/dashboard/loop": {
-    title: "Loop",
-    subtitle: "Publicação automatizada em ciclos",
-  },
   "/dashboard/postar": {
     title: "Novo Post",
     subtitle: "Publique agora ou agende para uma data específica",

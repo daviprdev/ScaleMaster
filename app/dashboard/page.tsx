@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Trash2,
   Send,
-  Repeat2,
+  ListVideo,
   ImagePlay,
   Eye,
   DollarSign,
@@ -79,7 +79,7 @@ interface DashboardStats {
     month: number;
     accounts_synced: number;
   };
-  queue: { pending: number; total: number; scheduled: number; loop: number };
+  queue: { pending: number; total: number };
   recent_activity: {
     type: "download" | "schedule";
     text: string;
@@ -217,7 +217,7 @@ function PeriodStatCard({
 // ── Quick actions ────────────────────────────────────────────────
 const QUICK_ACTIONS = [
   { label: "Postar agora", href: "/dashboard/postar", icon: Send, desc: "Reel, story ou carrossel" },
-  { label: "Loop", href: "/dashboard/loop", icon: Repeat2, desc: "Publicação em ciclo contínuo" },
+  { label: "Fila", href: "/dashboard/fila", icon: ListVideo, desc: "Vídeos ativos e desativados" },
   { label: "Stories", href: "/dashboard/stories", icon: ImagePlay, desc: "Postar e importar" },
   { label: "Inspirações", href: "/dashboard/inspirations", icon: Sparkles, desc: "Reels em alta no nicho" },
 ] as const;
@@ -461,7 +461,7 @@ export default function DashboardPage() {
           hint={
             loading
               ? undefined
-              : `${formatInt(stats?.queue.scheduled ?? 0)} agendados · ${formatInt(stats?.queue.loop ?? 0)} no loop`
+              : "agendados"
           }
         />
       </div>

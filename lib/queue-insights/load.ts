@@ -83,6 +83,8 @@ interface CampaignDb {
   share_to_feed: boolean | null;
   use_proxy_pool: boolean | null;
   created_at: string;
+  /** Métrica obrigatória: preenchida = fila automática, sem fim (docs/fila-automatica.md). */
+  min_views?: number | null;
 }
 
 interface LoopDb {
@@ -351,10 +353,11 @@ function isSyncedCampaign(c: Pick<CampaignDb, "account_folder_ids" | "burst_mode
  * Pausada = status 'paused'. Sincronizada com pasta de contas e viva (posts em
  * voo ou publicação nas últimas 2× o intervalo — o cron cria 1 post por vez,
  * então entre um post e outro ela pode não ter nada pendente) = running_synced.
- * Com posts pendentes/publicando = running. O resto terminou.
+ * Com posts pendentes/publicando = running. Fila automática (min_views) ativa
+ * está sempre rodando. O resto terminou.
  */
 function campaignState(
-  c: Pick<CampaignDb, "status" | "account_folder_ids" | "burst_mode" | "posts_per_day">,
+  c: Pick<CampaignDb, "status" | "account_folder_ids" | "burst_mode" | "posts_per_day" | "min_views">,
   inflight: number,
   lastPublishedAt: string | null,
   nowMs: number,
@@ -362,6 +365,7 @@ function campaignState(
   const status = c.status ?? "active";
   if (status === "paused") return "paused";
   if (status !== "active") return "finished";
+  if (c.min_views != null) return isSyncedCampaign(c) ? "running_synced" : "running";
   const interval = campaignInterval(c);
   const recent =
     interval !== null && !!lastPublishedAt && nowMs - ms(lastPublishedAt) <= 2 * interval * 60_000;
@@ -545,11 +549,6 @@ async function loadQueuePosts(
 // Fila, contas, vídeos, histórico de uso
 // ---------------------------------------------------------------------------
 
-const CAMPAIGN_COLUMNS =
-  "id, status, account_folder_ids, video_folder_id, video_count, posts_per_day, captions, " +
-  "auto_caption_enabled, auto_caption_type, caption_mode, caption_strip_hashtags, caption_strip_mentions, " +
-  "account_stagger_seconds, burst_mode, video_processing_mode, share_to_feed, use_proxy_pool, created_at";
-
 const LOOP_COLUMNS =
   "id, name, status, folder_id, account_folder_id, is_infinite, cycles, media_limit, interval_minutes, " +
   "captions, auto_caption_enabled, auto_caption_type, caption_mode, caption_strip_hashtags, caption_strip_mentions, " +
@@ -558,7 +557,7 @@ const LOOP_COLUMNS =
 
 async function loadCampaignRow(admin: SupabaseClient, lim: Limiter, userId: string, id: string): Promise<CampaignDb | null> {
   const { data, error } = await lim.run(() =>
-    admin.from("distribute_campaigns").select(CAMPAIGN_COLUMNS).eq("id", id).eq("user_id", userId).maybeSingle(),
+    admin.from("distribute_campaigns").select("*") /* min_views só existe depois de supabase/fila_automatica.sql */.eq("id", id).eq("user_id", userId).maybeSingle(),
   );
   if (error) throw new Error(`campanha: ${error.message}`);
   const row = data as unknown as CampaignDb | null;
@@ -875,6 +874,7 @@ interface CampaignListDb {
   posts_per_day: number | null;
   burst_mode: boolean | null;
   created_at: string;
+  min_views?: number | null;
 }
 
 interface LoopListDb {
@@ -1017,11 +1017,12 @@ export async function loadQueueList(admin: SupabaseClient, userId: string, now: 
 
   // ── 1. Campanhas, Loops e o resumo agregado das campanhas ──
   const [campaignRows, automationIds, loopsRes] = await Promise.all([
-    fetchPaged<CampaignListDb>(
+    fetchPagedWithNewColumns<CampaignListDb>(
       admin,
       lim,
       "distribute_campaigns",
-      "id, status, account_folder_ids, video_folder_id, posts_per_day, burst_mode, created_at",
+      ["id", "status", "account_folder_ids", "video_folder_id", "posts_per_day", "burst_mode", "created_at"],
+      ["min_views"],
       (q) => q.eq("user_id", userId),
     ),
     loadAutomationIds(admin, lim, userId),

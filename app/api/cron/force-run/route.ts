@@ -58,13 +58,11 @@ export async function GET(req: NextRequest) {
     { count: eligibleNow },
     { count: stuckPublishing },
     { count: failedTotal },
-    { count: pendingContainers },
   ] = await Promise.all([
     admin.from("scheduled_posts").select("id", { count: "exact", head: true }).eq("status", "pending"),
     admin.from("scheduled_posts").select("id", { count: "exact", head: true }).eq("status", "pending").lte("scheduled_at", now),
     admin.from("scheduled_posts").select("id", { count: "exact", head: true }).eq("status", "publishing"),
     admin.from("scheduled_posts").select("id", { count: "exact", head: true }).eq("status", "failed"),
-    admin.from("pending_containers").select("id", { count: "exact", head: true }).eq("status", "pending"),
   ]);
 
   const futureDated = Math.max(0, (pendingTotal ?? 0) - (eligibleNow ?? 0));
@@ -98,7 +96,6 @@ export async function GET(req: NextRequest) {
       zombie_posts: zombies ?? [],
       failed: failedTotal ?? 0,
     },
-    pending_containers: pendingContainers ?? 0,
     recent_failures: recentFailures ?? [],
   });
 }
@@ -133,20 +130,14 @@ export async function POST(req: NextRequest) {
 
   const triggeredAt = new Date().toISOString();
 
-  // Fase 1: criar containers para loops ativos
-  const processLoops = await callCron("/api/cron/process-loops");
-
-  // Fase 2: publicar containers prontos + posts agendados vencidos (paralelo)
-  const [publishPending, publishScheduled] = await Promise.all([
-    callCron("/api/cron/publish-pending"),
-    callCron("/api/cron/publish-scheduled"),
-  ]);
+  // Primeiro a fila automática (cria o próximo post de cada conta), depois os vencidos.
+  const filaAutomatica = await callCron("/api/cron/fila-automatica");
+  const publishScheduled = await callCron("/api/cron/publish-scheduled");
 
   return NextResponse.json({
     ok: true,
     triggered_at: triggeredAt,
-    process_loops: processLoops,
-    publish_pending: publishPending,
+    fila_automatica: filaAutomatica,
     publish_scheduled: publishScheduled,
   });
 }

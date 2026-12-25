@@ -9,12 +9,16 @@
  *    sincronizada com a pasta de contas dela, a conta está ativa e sem erro, já
  *    postou nela e ainda não chegou ao teto de vídeos (entre um post e outro a
  *    sincronizada não tem nada pendente);
+ *  - Postar, fila automática (docs/fila-automatica.md): a conta já entrou
+ *    (enrolled_account_ids), segue na pasta ou entre as escolhidas, ativa e sem
+ *    erro — a fila não tem teto;
  *  - Loop: conta escolhida (contas específicas), ou, em modo pasta, conta ativa
  *    e sem erro da pasta que postou por ele nos últimos 2 dias.
  *
  * A caminho (`enrolled: false`) = a fila ainda não postou na conta, mas vai
  * puxá-la pela pasta (conta ativa e sem erro na pasta sincronizada/do Loop, e
- * abaixo do teto). Só vale se a conta não está matriculada em OUTRA fila: os
+ * abaixo do teto; na fila automática, mesmo inativa: entrar na fila a ativa).
+ * Só vale se a conta não está matriculada em OUTRA fila: os
  * crons não puxam conta que já posta por outra fila (isBusyElsewhere).
  */
 
@@ -45,8 +49,10 @@ export interface QueueCampaign {
   /** Pastas de contas sincronizadas (vazio = campanha comum). */
   accountFolderIds: string[];
   burstMode: boolean;
-  /** Teto de vídeos por conta, o mesmo do sync-distribute-accounts; null = desconhecido (sem teto). */
+  /** Teto de vídeos por conta, na campanha sincronizada; null = desconhecido (sem teto). */
   maxVideos: number | null;
+  /** Fila automática: contas escolhidas uma a uma e contas que já entraram. */
+  auto?: { accountIds: ReadonlySet<string>; enrolledIds: ReadonlySet<string> };
   /** account_id → posts da conta na campanha: total e em voo (pendente/publicando). */
   states: Map<string, { total: number; inflight: number }>;
 }
@@ -84,6 +90,16 @@ export function buildAccountQueues(
     const folders = c.burstMode ? new Set<string>() : new Set(c.accountFolderIds);
     for (const a of accounts) {
       const s = c.states.get(a.id) ?? { total: 0, inflight: 0 };
+      if (c.auto) {
+        const member = c.auto.accountIds.has(a.id) || (!!a.folderId && folders.has(a.folderId));
+        const entered = c.auto.enrolledIds.has(a.id);
+        if (s.inflight > 0 || (member && entered && isLive(a))) {
+          add(a.id, { source: "postar", id: c.id, label: c.label, enrolled: true });
+        } else if (member && !entered && a.healthStatus !== "error") {
+          onTheWay.push({ accountId: a.id, ref: { source: "postar", id: c.id, label: c.label, enrolled: false } });
+        }
+        continue;
+      }
       const byFolder = !!a.folderId && folders.has(a.folderId) && isLive(a) && (c.maxVideos == null || s.total < c.maxVideos);
       if (s.inflight > 0 || (byFolder && s.total > 0)) {
         add(a.id, { source: "postar", id: c.id, label: c.label, enrolled: true });

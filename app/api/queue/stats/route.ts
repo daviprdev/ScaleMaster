@@ -28,12 +28,6 @@ interface SinglePostAccountRow {
   media_id: string | null;
 }
 
-interface LoopRow {
-  id: string;
-  status: string;
-  loop_accounts: { account_id: string }[];
-}
-
 export async function GET() {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL) {
     return NextResponse.json({
@@ -54,8 +48,8 @@ export async function GET() {
   const since1h = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
   const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
 
-  // Parallel fetch: accounts + scheduled posts + single post IDs + active loops
-  const [accountsRes, scheduledRes, singlePostsIdRes, loopsRes] = await Promise.all([
+  // Parallel fetch: accounts + scheduled posts + single post IDs
+  const [accountsRes, scheduledRes, singlePostsIdRes] = await Promise.all([
     admin
       .from("instagram_accounts")
       .select("id, username, display_name, is_active")
@@ -71,18 +65,11 @@ export async function GET() {
       .from("single_posts")
       .select("id")
       .eq("user_id", user.id),
-
-    admin
-      .from("loops")
-      .select("id, status, loop_accounts(account_id)")
-      .eq("user_id", user.id)
-      .eq("status", "active"),
   ]);
 
   const accounts = (accountsRes.data ?? []) as AccountRow[];
   const scheduledPosts = (scheduledRes.data ?? []) as ScheduledPostRow[];
   const singlePostIds = ((singlePostsIdRes.data ?? []) as { id: string }[]).map(p => p.id);
-  const activeLoops = (loopsRes.data ?? []) as LoopRow[];
 
   // Fetch single post accounts if any exist
   let singlePostAccounts: SinglePostAccountRow[] = [];
@@ -97,9 +84,6 @@ export async function GET() {
 
   // Build lookup structures
   const accountMap = new Map(accounts.map(a => [a.id, a]));
-  const loopAccountIds = new Set(
-    activeLoops.flatMap(l => l.loop_accounts.map(la => la.account_id))
-  );
 
   // Unified post entries for metric computation
   const allPosts = [
@@ -169,13 +153,12 @@ export async function GET() {
   }
 
   const per_account = accounts
-    .filter(a => perAccountMap.has(a.id) || loopAccountIds.has(a.id))
+    .filter(a => perAccountMap.has(a.id))
     .map(a => ({
       id: a.id,
       username: a.username,
       display_name: a.display_name,
       ...(perAccountMap.get(a.id) ?? { pending: 0, posted_24h: 0, errors_24h: 0 }),
-      has_active_loop: loopAccountIds.has(a.id),
     }));
 
   // Idle: active accounts with zero presence in per_account
