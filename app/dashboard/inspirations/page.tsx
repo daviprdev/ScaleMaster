@@ -362,10 +362,9 @@ export default function InspiracoesPage() {
 
   // Salvar todos na Biblioteca (com legenda) — separado do download-para-dispositivo.
   const [bulkSaveProgress, setBulkSaveProgress] = useState<{ done: number; total: number } | null>(null);
-  const [bulkSaveResult, setBulkSaveResult] = useState<{ saved: number; errors: number } | null>(null);
-  // Fase do salvamento: "saving" (baixando+subindo) ou "refreshing" (renovando
-  // URLs expiradas do CDN via ScrapeCreators antes de retentar). null = ocioso.
-  const [bulkSavePhase, setBulkSavePhase] = useState<"saving" | "refreshing" | null>(null);
+  const [bulkSaveResult, setBulkSaveResult] = useState<{ saved: number; errors: number; expired: number } | null>(null);
+  // Fase do salvamento: "saving" (baixando+subindo). null = ocioso.
+  const [bulkSavePhase, setBulkSavePhase] = useState<"saving" | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const _searchingRef = useRef(false);
@@ -775,8 +774,7 @@ export default function InspiracoesPage() {
     setBulkSavePhase("saving");
     setError("");
 
-    // URL efetiva por reel (id → url). Começa com a URL da raspagem e é
-    // atualizada quando renovamos URLs expiradas via /refresh-urls.
+    // URL efetiva por reel (id → url): a da raspagem, ou a renovada no card.
     const urlById = new Map<string, string>();
     for (const r of sortedReels) urlById.set(r.id, r.videoUrl);
 
@@ -847,75 +845,15 @@ export default function InspiracoesPage() {
     const expired = p1.failures.filter((f) => f.reason === "expired");
     otherErrors += p1.failures.filter((f) => f.reason === "other").length;
 
-    // ── Passe 2 — renova URLs expiradas do CDN e retenta ────────────
-    // As URLs assinadas do fbcdn morrem em poucas horas; num perfil grande a
-    // maioria já expirou quando o usuário manda salvar. Renovamos em chunks
-    // via ScrapeCreators (post detail) — só os que realmente falharam por
-    // expiração. Se nada expirou, zero chamadas extras aqui.
-    let stillExpired = 0;
-    if (expired.length > 0) {
-      setBulkSavePhase("refreshing");
-      const expiredReels = expired
-        .map((f) => sortedReels.find((r) => r.id === f.id))
-        .filter((r): r is InspirationReel => Boolean(r?.shortCode));
-
-      const CHUNK = 30;
-      const recovered: InspirationReel[] = [];
-      for (let i = 0; i < expiredReels.length; i += CHUNK) {
-        const group = expiredReels.slice(i, i + CHUNK);
-        setBulkSaveProgress({ done: i, total: expiredReels.length });
-        try {
-          const res = await fetch("/api/inspirations/refresh-urls", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ shortCodes: group.map((r) => r.shortCode) }),
-          });
-          const data = (await res.json()) as { urls?: Record<string, string>; error?: string };
-          if (res.ok && data.urls) {
-            for (const r of group) {
-              const fresh = data.urls[r.shortCode];
-              if (fresh) {
-                urlById.set(r.id, fresh);
-                recovered.push(r);
-              }
-            }
-          } else {
-            console.warn(`[bulk-save] refresh-urls: ${data.error ?? res.status}`);
-            if (res.status === 429 || res.status === 503) {
-              setError(data.error ?? "Falha ao renovar as URLs dos vídeos.");
-              break;
-            }
-          }
-        } catch (err) {
-          console.warn(
-            `[bulk-save] refresh chunk ${i / CHUNK + 1} falhou:`,
-            err instanceof Error ? err.message : err
-          );
-        }
-      }
-
-      // Reflete as URLs novas nos cards (o botão individual passa a funcionar).
-      if (recovered.length > 0) {
-        setReels((prev) =>
-          prev.map((r) => (urlById.has(r.id) ? { ...r, videoUrl: urlById.get(r.id)! } : r))
-        );
-      }
-
-      // Retenta apenas os que conseguimos renovar.
-      stillExpired = expiredReels.length - recovered.length;
-      if (recovered.length > 0) {
-        setBulkSavePhase("saving");
-        const p2 = await runSave(recovered);
-        saved += p2.saved;
-        // Falhas na retentativa (URL renovada mas ainda assim falhou) contam como erro.
-        stillExpired += p2.failures.length;
-      }
-    }
+    // decisão: sem renovação automática. Renovar custava 1 requisição da
+    // HikerAPI por vídeo vencido (um perfil grande zerava o saldo); refazer a
+    // busca do @ sai ~12x mais barato. Vencidos só são contados e avisados.
+    const stillExpired = expired.length;
 
     const errors = otherErrors + stillExpired;
     setBulkSaveProgress(null);
     setBulkSavePhase(null);
-    setBulkSaveResult({ saved, errors });
+    setBulkSaveResult({ saved, errors, expired: stillExpired });
     _bulkSaveRef.current = false;
   };
 
@@ -1204,11 +1142,7 @@ export default function InspiracoesPage() {
                   }
                 >
                   {bulkSaveProgress !== null ? (
-                    bulkSavePhase === "refreshing" ? (
-                      <><Loader2 size={11} className="animate-spin" />Renovando URLs {Math.min(bulkSaveProgress.done + 1, bulkSaveProgress.total)} de {bulkSaveProgress.total}...</>
-                    ) : (
-                      <><Loader2 size={11} className="animate-spin" />Salvando {Math.min(bulkSaveProgress.done + 1, bulkSaveProgress.total)} de {bulkSaveProgress.total}...</>
-                    )
+                    <><Loader2 size={11} className="animate-spin" />Salvando {Math.min(bulkSaveProgress.done + 1, bulkSaveProgress.total)} de {bulkSaveProgress.total}...</>
                   ) : (
                     <><FolderPlus size={12} />Salvar todos na Biblioteca</>
                   )}
@@ -1264,7 +1198,9 @@ export default function InspiracoesPage() {
                   }
                 >
                   {bulkSaveResult.saved === 0 ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
-                  {bulkSaveResult.saved === 0
+                  {bulkSaveResult.expired > 0
+                    ? `${bulkSaveResult.saved} vídeos salvos. ${bulkSaveResult.expired} estão com o link vencido: pesquise o @ de novo e salve logo em seguida.`
+                    : bulkSaveResult.saved === 0
                     ? "Nenhum vídeo salvo na Biblioteca. Verifique as URLs dos reels."
                     : bulkSaveResult.errors > 0
                     ? `${bulkSaveResult.saved} vídeos salvos na Biblioteca com legenda (${bulkSaveResult.errors} erros).`
