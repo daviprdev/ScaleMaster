@@ -635,6 +635,7 @@ export default function InspiracoesPage() {
       // "buscando em segundo plano" (pendingSearches) fica visível.
       setShowModal(false);
       loadPending();
+      refreshHistory(); // os reels que já vieram aparecem sem recarregar a página
     } catch (err) {
       setShowModal(false);
       setError(err instanceof Error ? err.message : "Erro desconhecido.");
@@ -1032,10 +1033,12 @@ export default function InspiracoesPage() {
             <Loader2 size={15} className="animate-spin mt-0.5 flex-shrink-0" />
             <div className="flex-1 min-w-0">
               <p>
-                Buscando {runningSearches.map((s) => `@${s.username}`).join(", ")} em segundo plano.
+                Buscando {runningSearches.map((s) =>
+                  s.reel_count ? `@${s.username} (${s.reel_count.toLocaleString("pt-BR")} reels até agora)` : `@${s.username}`
+                ).join(", ")} em segundo plano.
               </p>
               <p className="text-xs mt-0.5" style={{ color: "var(--link)" }}>
-                Pode sair da página — o resultado é salvo no histórico sozinho quando terminar. Não precisa pesquisar de novo.
+                Pode sair da página. O que já veio fica salvo no histórico e o resto entra sozinho. Não precisa pesquisar de novo.
               </p>
             </div>
           </div>

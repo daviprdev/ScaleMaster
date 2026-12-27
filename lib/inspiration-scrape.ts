@@ -103,7 +103,8 @@ export interface SearchRow {
 }
 
 export type AdvanceResult =
-  | { status: "running" }
+  /** `progressed`: gravou uma página e já dá para pedir a próxima sem esperar. */
+  | { status: "running"; progressed?: boolean }
   | { status: "done"; reels: InspirationReelPayload[] }
   | { status: "error"; error: string };
 
@@ -565,7 +566,7 @@ async function advanceWithHiker(
   }
 
   await finish(admin, search.id, { run_ids: writePageState(newState), reel_count: merged.length });
-  return { status: "running" };
+  return { status: "running", progressed: true };
 }
 
 // ── advanceSearch ─────────────────────────────────────────────────────────────
