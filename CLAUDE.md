@@ -5,7 +5,7 @@
 Plataforma SaaS de automação Instagram no **Cloudflare Workers** (desde 25/11/2026) com Supabase gerenciado.
 
 1. **SaaS Frontend/Backend** (Next.js via OpenNext) — dashboard, API routes e Cron Triggers num Worker só
-2. **Python Server** (FastAPI, `python_server/`) — **fora do ar** desde a migração; a raspagem pela conta leitora (`process-scrape-jobs`) não roda. Inspirações seguem pela HikerAPI.
+2. **Python Server** (FastAPI, `python_server/`) — **fora do ar** desde a migração; a raspagem pela conta leitora (`process-scrape-jobs`) não roda. Inspirações usam HikerAPI → Apify → ScrapeCreators.
 
 ## Repositório
 
@@ -66,7 +66,7 @@ Segredos do Worker (`wrangler secret list`); `NEXT_PUBLIC_APP_URL` e `CRONS_LIGA
 - `NEXT_PUBLIC_META_CLIENT_ID`, `META_CLIENT_SECRET` — Meta/Instagram OAuth (modo global fallback)
 - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `VAPID_EMAIL` — Push notifications
 - `SHARKBOT_WEBHOOK_SECRET`, `APEXVIPS_WEBHOOK_SECRET` — Webhooks de vendas
-- `HIKERAPI_KEY`, `HIKERAPI_KEYS`, `SCRAPECREATORS_API_KEY`, `APIFY_API_TOKEN` — Inspirações
+- `HIKERAPI_KEY`, `HIKERAPI_KEYS`, `SCRAPECREATORS_API_KEY`, `APIFY_API_TOKEN` — Inspirações: HikerAPI → Apify → ScrapeCreators, só as configuradas; no Automático, quando uma fica sem saldo a mesma busca segue na próxima; escolhendo a fonte na tela, só ela é usada (`lib/inspiration-scrape.ts`, `lib/apify-reels-client.ts`)
 - `CRONS_LIGADOS` — `"1"` liga os Cron Triggers; nunca ligar junto com outro executor dos mesmos crons
 - Fora do Worker de propósito: `PYTHON_SERVER_URL`, `PYTHON_SERVER_SECRET`, `PUBLISH_PROXIES`
 
@@ -195,6 +195,7 @@ O worker RPA Python (`/opt/worker-rpa`) foi desativado durante a migração. Onb
 
 ## Histórico
 
+- **2026-12-27:** Inspirações com troca automática de fonte: sem saldo na HikerAPI, a busca segue pela Apify (`apify/instagram-reel-scraper`, perfil inteiro, US$ 2,60 por 1.000 reels no plano grátis, teto = crédito restante do mês) e depois pela ScrapeCreators. A fonte atual fica em `fallback_run_ids`, sem migration. "Salvar todos" não renova mais link vencido.
 - **2026-12-25:** aba Loop removida (páginas, rotas e crons; as tabelas `loops` e `pending_containers` ficam como histórico) e Postar virou fila automática sem fim, com métrica obrigatória de views e entrada automática de contas novas da pasta. Regras em `docs/fila-automatica.md`; exige `supabase/fila_automatica.sql` antes do deploy.
 - **2026-12-19:** aba Produção (única de automação) removida do SaaS: página, `/api/producao`, `/api/vps`, `/api/emulador`, `lib/producao`, `lib/vps`, `lib/emulador` e testes. Ficaram `agente-vps/`, o serviço na VPS (sem a API, só tenta reconectar) e as tabelas `emulator_*`, `vps_devices`, `prod_*`. Para voltar: `git revert` do commit da remoção.
 - **2026-12-09:** limpeza em srv2155190 — 100 containers órfãos + 100 volumes + 100 retratos foram apagados, preservando só `ig-1` (disco 95 → 21 GB). Causa raiz: `lib/vps/remover-conta.ts` apaga a linha de `vps_devices` antes do agente executar o comando de delete, e `limparOrfaosAntigos` esperava 24 h de parado — baixei para 1 h em `agente-vps/lib/supervisor.mjs` (a função já filtra por `conhecidos` e `ativos`).

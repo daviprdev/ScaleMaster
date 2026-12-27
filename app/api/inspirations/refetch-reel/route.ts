@@ -60,6 +60,12 @@ export async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
+    if (msg.includes("HTTP 402")) {
+      return NextResponse.json(
+        { error: "Sem saldo para renovar o link. Pesquise o @ de novo e baixe em seguida." },
+        { status: 402 }
+      );
+    }
     console.error(`[refetch-reel] @${shortCode}:`, msg);
     return NextResponse.json({ error: "Falha ao buscar URL do vídeo." }, { status: 500 });
   }

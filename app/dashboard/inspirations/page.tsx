@@ -23,6 +23,7 @@ import {
   Plus,
   FolderPlus,
   Cpu,
+  Shuffle,
   History,
 } from "lucide-react";
 import Link from "next/link";
@@ -87,6 +88,15 @@ interface ReaderAccountLite {
 }
 
 // ── Importing Modal ───────────────────────────────────────────────
+type SearchSource = "auto" | "hiker" | "apify" | "scrapecreators";
+
+const SEARCH_SOURCES: { key: SearchSource; label: string; hint: string }[] = [
+  { key: "auto", label: "Automático", hint: "Usa a HikerAPI e, se ficar sem saldo, continua pela Apify e depois pela ScrapeCreators." },
+  { key: "hiker", label: "HikerAPI", hint: "Só HikerAPI: gasta 1 requisição a cada 12 reels." },
+  { key: "apify", label: "Apify", hint: "Só Apify: gasta o crédito do mês por reel encontrado." },
+  { key: "scrapecreators", label: "ScrapeCreators", hint: "Só ScrapeCreators: não traz reels fixados e só busca a legenda dos 20 mais vistos." },
+];
+
 function ImportingModal({ username, done, sourceLabel }: { username: string; done: boolean; sourceLabel: string }) {
   const [progress, setProgress] = useState(0);
 
@@ -343,8 +353,8 @@ export default function InspiracoesPage() {
   const [reels, setReels] = useState<InspirationReel[]>([]);
   const [error, setError] = useState("");
 
-  // Fonte da busca: API externa (HikerAPI; ScrapeCreators como reserva no servidor) ou conta leitora dedicada (instagrapi). A chave "scrapecreators" é histórica.
-  const [source, setSource] = useState<"scrapecreators" | "reader">("scrapecreators");
+  // Fonte da busca: "auto" troca sozinha quando uma fica sem saldo; as outras usam só a escolhida. "reader" = conta leitora dedicada (instagrapi).
+  const [source, setSource] = useState<SearchSource | "reader">("auto");
   const [readerAccounts, setReaderAccounts] = useState<ReaderAccountLite[]>([]);
   const [selectedReaderId, setSelectedReaderId] = useState("");
   // Quantidade de reels na fonte dedicada. 0 = todos (padrão) — a conta
@@ -569,7 +579,7 @@ export default function InspiracoesPage() {
       const startText = await fetch("/api/inspirations/scrape", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: target }),
+        body: JSON.stringify({ username: target, source }),
       }).then((r) => r.text());
 
       let startData: Record<string, unknown>;
@@ -862,7 +872,7 @@ export default function InspiracoesPage() {
   return (
     <>
       <AnimatePresence>
-        {showModal && <ImportingModal username={username} done={modalDone} sourceLabel={source === "reader" ? "conta dedicada" : "HikerAPI"} />}
+        {showModal && <ImportingModal username={username} done={modalDone} sourceLabel={source === "reader" ? "conta dedicada" : source === "auto" ? "Instagram" : SEARCH_SOURCES.find((s) => s.key === source)?.label ?? ""} />}
       </AnimatePresence>
 
       <div className="space-y-6 max-w-full">
@@ -913,15 +923,16 @@ export default function InspiracoesPage() {
               Digite o @ de qualquer perfil público para visualizar os Reels e preparar downloads
             </p>
 
-            {/* Source selector — HikerAPI vs conta leitora dedicada */}
+            {/* Fonte da busca */}
             <div className="flex flex-wrap items-center gap-2 mb-4">
-              <div className="flex items-center gap-1 p-1 rounded-xl"
+              <div role="group" aria-label="Fonte da busca" className="flex flex-wrap items-center gap-1 p-1 rounded-xl"
                 style={{ background: "rgba(255,255,255,0.04)", border: "0.5px solid rgba(255,255,255,0.08)" }}>
-                {([
-                  { key: "scrapecreators" as const, label: "HikerAPI", icon: Cpu },
-                ]).map((opt) => (
+                {SEARCH_SOURCES.map((opt) => (
                   <button
                     key={opt.key}
+                    type="button"
+                    title={opt.hint}
+                    aria-pressed={source === opt.key}
                     onClick={() => setSource(opt.key)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all"
                     style={
@@ -930,7 +941,7 @@ export default function InspiracoesPage() {
                         : { background: "transparent", border: "0.5px solid transparent", color: "rgba(255,255,255,0.4)" }
                     }
                   >
-                    <opt.icon size={12} />{opt.label}
+                    {opt.key === "auto" ? <Shuffle size={12} /> : <Cpu size={12} />}{opt.label}
                   </button>
                 ))}
               </div>

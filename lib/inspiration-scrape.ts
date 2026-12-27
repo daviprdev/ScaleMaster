@@ -1,16 +1,18 @@
 /**
- * lib/inspiration-scrape.ts — busca de perfil nas Inspirações via ScrapeCreators,
- * DURÁVEL no servidor.
+ * lib/inspiration-scrape.ts — busca de perfil nas Inspirações, DURÁVEL no
+ * servidor e com troca automática de fonte.
  *
  * Fluxo:
  *   1. POST /api/inspirations/scrape cria uma linha em `inspiration_scrape_searches`
- *      (status 'running') e inicia a coleta paginada por ScrapeCreators.
- *   2. `advanceSearch` percorre páginas usando `max_id`; cada página é salva
- *      incrementalmente em `scraped_profiles`. Se o usuário sair da página,
- *      o cron finalize-inspiration-scrapes retoma de onde parou.
- *   3. A busca termina quando `more_available === false` OU quando um erro
- *      permanente ocorre. Reels fixados não são cobertos pela rota de reels
- *      da ScrapeCreators — a execução é marcada como parcial nesse caso.
+ *      (status 'running').
+ *   2. `advanceSearch` avança a busca (polling da página ou cron
+ *      finalize-inspiration-scrapes) e salva em `scraped_profiles`.
+ *   3. Fontes, nesta ordem, só as configuradas: HikerAPI → Apify →
+ *      ScrapeCreators. Quando uma fica sem saldo (ou recusa a chave), a MESMA
+ *      busca continua na próxima, mantendo os reels que já vieram.
+ *
+ * Todas buscam o perfil inteiro. A ScrapeCreators fica por último porque não
+ * traz reels fixados nem legenda (a legenda custa 1 crédito por reel).
  *
  * Claim atômico (`processing_until`) impede que página e cron avancem a
  * mesma busca ao mesmo tempo.
@@ -29,11 +31,20 @@ import {
   HikerApiError,
   type HikerMedia,
 } from "@/lib/hikerapi-client";
+import {
+  apifyConfigured,
+  ApifySourceError,
+  getReelsRun,
+  hitChargeLimit,
+  listRunReels,
+  startReelsRun,
+  type ApifyReel,
+} from "@/lib/apify-reels-client";
 
 // ── Compatibilidade com Clone (uso compartilhado de Apify) ────────────────────
 // O Clone ainda usa Apify e importa `listAllItems` desta lib. A função foi
 // movida para cá para manter o contrato de importação sem quebrar o build.
-// Não é usada pelo fluxo de Inspirações (que agora usa ScrapeCreators).
+// Não é usada pelo fluxo de Inspirações (ver lib/apify-reels-client.ts).
 import type { ApifyClient } from "apify-client";
 
 /**
@@ -170,7 +181,7 @@ export function normalizeReelItem(
   const captionText = m.caption?.text ?? null;
   const owner = m.owner?.username ?? m.user?.username ?? fallbackUsername;
   const shortCode = m.code ?? "";
-  const permalink = m.url ?? (shortCode ? `https://www.instagram.com/reel/${shortCode}/` : null);
+  const permalink = m.url || (shortCode ? `https://www.instagram.com/reel/${shortCode}/` : null);
 
   return {
     id: m.pk ?? m.id ?? shortCode ?? String(index),
@@ -219,9 +230,32 @@ export function normalizeHikerMedia(
   };
 }
 
+/** Converte um reel da Apify no formato interno do Scale Master. */
+export function normalizeApifyReel(
+  r: ApifyReel,
+  fallbackUsername: string,
+  index: number
+): InspirationReelPayload {
+  return {
+    id: r.id,
+    shortCode: r.shortCode,
+    thumbnailUrl: r.thumbnailUrl,
+    videoUrl: r.videoUrl,
+    caption: r.originalCaption ?? "",
+    originalCaption: r.originalCaption,
+    sourceUrl: r.sourceUrl,
+    views: r.views,
+    likes: r.likes,
+    comments: r.comments,
+    duration: r.duration,
+    owner: r.sourceUsername ?? fallbackUsername,
+    gradient: GRADIENTS[index % GRADIENTS.length],
+  };
+}
+
 /**
  * Complementa legendas ausentes chamando o endpoint de detalhe do post.
- * Faz isso em lotes pequenos para não estourar créditos desnecessariamente.
+ * Custa 1 crédito por reel, então vai só nos mais vistos.
  * Só chama para itens que realmente precisam (originalCaption === null).
  */
 async function enrichCaptions(
@@ -229,9 +263,9 @@ async function enrichCaptions(
   maxEnrichments = 20
 ): Promise<void> {
   const missing = reels.filter((r) => r.originalCaption === null && r.sourceUrl);
-  const toEnrich = missing.slice(0, maxEnrichments);
+  const toEnrich = missing.sort((a, b) => b.views - a.views).slice(0, maxEnrichments);
 
-  for (const reel of toEnrich) {
+  const enrichOne = async (reel: InspirationReelPayload) => {
     try {
       const detail = await fetchPostDetail(reel.sourceUrl!);
       const edges = detail.data?.xdt_shortcode_media?.edge_media_to_caption?.edges;
@@ -246,6 +280,10 @@ async function enrichCaptions(
     } catch {
       // Falha no enrichment não quebra a busca — legenda fica null
     }
+  };
+  // Em grupos de 5: um por um, 20 chamadas podiam passar do tempo do claim.
+  for (let i = 0; i < toEnrich.length; i += 5) {
+    await Promise.all(toEnrich.slice(i, i + 5).map(enrichOne));
   }
 }
 
@@ -275,18 +313,32 @@ export async function saveToHistory(
   if (error) throw new Error(`scraped_profiles: ${error.message}`);
 }
 
-// ── Deduplicação ──────────────────────────────────────────────────────────────
+// ── Junção sem repetidos ──────────────────────────────────────────────────────
 
-function dedupByShortCode(reels: InspirationReelPayload[]): InspirationReelPayload[] {
-  const seen = new Set<string>();
-  const out: InspirationReelPayload[] = [];
-  for (const r of reels) {
+/**
+ * Junta o que já estava salvo com o que acabou de chegar. O novo vence (o link
+ * do vídeo antigo vence em horas), mas não apaga legenda nem views que a fonte
+ * nova não trouxe.
+ */
+export function mergeReels(
+  saved: InspirationReelPayload[],
+  fresh: InspirationReelPayload[]
+): InspirationReelPayload[] {
+  const byKey = new Map<string, InspirationReelPayload>();
+  for (const r of [...saved, ...fresh]) {
     const key = r.shortCode || r.id;
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(r);
+    if (!key) continue;
+    const old = byKey.get(key);
+    byKey.set(key, !old ? r : {
+      ...r,
+      videoUrl: r.videoUrl || old.videoUrl,
+      thumbnailUrl: r.thumbnailUrl ?? old.thumbnailUrl,
+      caption: r.originalCaption === null ? old.caption : r.caption,
+      originalCaption: r.originalCaption ?? old.originalCaption,
+      views: Math.max(r.views, old.views),
+    });
   }
-  return out;
+  return [...byKey.values()];
 }
 
 // ── Helpers de banco ──────────────────────────────────────────────────────────
@@ -331,6 +383,178 @@ function writePageState(state: PageState): string[] {
   ];
 }
 
+// ── Fontes e troca automática ─────────────────────────────────────────────────
+// A fonte da busca vive em `fallback_run_ids` (text[], sem migration nova):
+//   [0] = fonte atual ("" = a primeira configurada)
+//   [1] = id do run da Apify
+//   [2] = "1" quando uma fonte anterior já salvou reels DESTA busca
+//   [3] = por que as fontes anteriores pararam (vai na mensagem de erro)
+//   [4] = "1" quando o usuário escolheu a fonte: só ela é usada, sem troca
+
+export type SourceName = "hiker" | "apify" | "scrapecreators";
+
+export const SOURCE_LABEL: Record<SourceName, string> = {
+  hiker: "HikerAPI",
+  apify: "Apify",
+  scrapecreators: "ScrapeCreators",
+};
+
+interface SourceState {
+  source: SourceName;
+  runId: string;
+  keepSaved: boolean;
+  reasons: string;
+  chosen: boolean;
+}
+
+/** Fontes com chave configurada, na ordem de uso. */
+export function configuredSources(): SourceName[] {
+  const sources: SourceName[] = [];
+  if (hikerConfigured()) sources.push("hiker");
+  if (apifyConfigured()) sources.push("apify");
+  if (process.env.SCRAPECREATORS_API_KEY?.trim()) sources.push("scrapecreators");
+  return sources;
+}
+
+/** Estado inicial de uma busca presa à fonte que o usuário escolheu. */
+export function chosenSourceState(source: SourceName): string[] {
+  return writeSourceState({ source, runId: "", keepSaved: false, reasons: "", chosen: true });
+}
+
+function readSourceState(search: SearchRow): SourceState | null {
+  const [source, runId, keep, reasons, chosen] = search.fallback_run_ids ?? [];
+  const current = (source || configuredSources()[0]) as SourceName | undefined;
+  if (!current) return null;
+  return {
+    source: current,
+    runId: runId ?? "",
+    keepSaved: keep === "1",
+    reasons: reasons ?? "",
+    chosen: chosen === "1",
+  };
+}
+
+function writeSourceState(state: SourceState): string[] {
+  return [state.source, state.runId, state.keepSaved ? "1" : "", state.reasons, state.chosen ? "1" : ""];
+}
+
+/**
+ * A fonte atual não consegue continuar: passa a busca para a próxima, ou
+ * encerra com erro se não houver outra ou se o usuário escolheu esta. `savedReels` = reels desta busca que
+ * já estão no histórico.
+ */
+async function switchSource(
+  admin: SupabaseClient,
+  search: SearchRow,
+  state: SourceState,
+  reason: string,
+  savedReels: number
+): Promise<AdvanceResult> {
+  const sources = configuredSources();
+  const next = state.chosen
+    ? undefined
+    : (sources[sources.indexOf(state.source) + 1] as SourceName | undefined);
+  const reasons = [state.reasons, `${SOURCE_LABEL[state.source]}: ${reason}`].filter(Boolean).join("; ");
+
+  if (!next) {
+    const message = (state.chosen
+      ? `${reasons}. Escolha outra fonte ou use o Automático.`
+      : `Nenhuma fonte conseguiu terminar a busca (${reasons}).`) +
+      (savedReels > 0 ? ` ${savedReels} reels ficaram salvos no histórico, mas a lista está incompleta.` : "");
+    await finish(admin, search.id, {
+      status: "error",
+      error_message: message,
+      finished_at: new Date().toISOString(),
+    });
+    return { status: "error", error: message };
+  }
+
+  console.warn(
+    `[inspiration-scrape] @${search.username}: ${SOURCE_LABEL[state.source]} parou (${reason}), seguindo pela ${SOURCE_LABEL[next]}`
+  );
+  await finish(admin, search.id, {
+    // O cursor de uma fonte não serve na outra: a próxima começa do início.
+    run_ids: writePageState({ cursor: null, pagesProcessed: 0, reelsAccumulated: savedReels, userId: null }),
+    fallback_run_ids: writeSourceState({
+      source: next,
+      runId: "",
+      keepSaved: state.keepSaved || savedReels > 0,
+      reasons,
+      chosen: false,
+    }),
+  });
+  return { status: "running" };
+}
+
+// ── Apify ─────────────────────────────────────────────────────────────────────
+
+/** Inicia o run do perfil inteiro ou acompanha o que já está rodando. */
+async function advanceWithApify(
+  admin: SupabaseClient,
+  search: SearchRow,
+  pageState: PageState,
+  state: SourceState
+): Promise<AdvanceResult> {
+  let saved = pageState.reelsAccumulated;
+  try {
+    if (!state.runId) {
+      const runId = await startReelsRun(search.username);
+      await finish(admin, search.id, { fallback_run_ids: writeSourceState({ ...state, runId }) });
+      return { status: "running" };
+    }
+
+    const run = await getReelsRun(state.runId);
+    if (["READY", "RUNNING", "TIMING-OUT", "ABORTING"].includes(run.status)) {
+      await finish(admin, search.id, {});
+      return { status: "running" };
+    }
+
+    const items = await listRunReels(run.datasetId, search.username);
+    if (items.length === 0) {
+      return await switchSource(admin, search, state, "nenhum reel público encontrado", saved);
+    }
+
+    const { data: existingProfile } = await (admin as any)
+      .from("scraped_profiles")
+      .select("videos_data, profile_pic_url, full_name")
+      .eq("user_id", search.user_id)
+      .eq("username", search.username)
+      .maybeSingle();
+
+    const base = state.keepSaved ? ((existingProfile?.videos_data ?? []) as InspirationReelPayload[]) : [];
+    const merged = mergeReels(base, items.map((r, i) => normalizeApifyReel(r, search.username, i)));
+    await saveToHistory(
+      admin,
+      search.user_id,
+      search.username,
+      merged,
+      existingProfile?.profile_pic_url ?? null,
+      items.find((r) => r.fullName)?.fullName ?? existingProfile?.full_name ?? search.username
+    );
+    saved = merged.length;
+
+    if (run.status !== "SUCCEEDED" || hitChargeLimit(run, items.length)) {
+      await finish(admin, search.id, { reel_count: saved });
+      const reason = run.status === "SUCCEEDED" ? "crédito do mês acabou no meio" : `parou no meio (${run.status})`;
+      return await switchSource(admin, search, state, reason, saved);
+    }
+
+    await finish(admin, search.id, {
+      status: "done",
+      reel_count: saved,
+      error_message: null,
+      finished_at: new Date().toISOString(),
+    });
+    console.log(`[inspiration-scrape] @${search.username}: ${saved} reels salvos (Apify)`);
+    return { status: "done", reels: merged };
+  } catch (err) {
+    if (err instanceof ApifySourceError && !err.temporary) {
+      return switchSource(admin, search, state, err.message, saved);
+    }
+    throw err; // temporário: advanceSearch libera o claim e o próximo poll tenta de novo
+  }
+}
+
 // ── HikerAPI ──────────────────────────────────────────────────────────────────
 
 /**
@@ -342,6 +566,7 @@ async function advanceWithHiker(
   admin: SupabaseClient,
   search: SearchRow,
   pageState: PageState,
+  state: SourceState,
   nowIso: string
 ): Promise<AdvanceResult> {
   const fail = async (message: string): Promise<AdvanceResult> => {
@@ -369,11 +594,9 @@ async function advanceWithHiker(
   } catch (err) {
     const status = err instanceof HikerApiError ? err.status : 0;
     if (status === 404) return fail(`Perfil @${search.username} não encontrado.`);
-    if (status === 402) {
-      return fail("O saldo acabou em todos os tokens da HikerAPI. Recarregue em hikerapi.com (ou ative o teste grátis pelo Telegram).");
-    }
+    if (status === 402) return switchSource(admin, search, state, "sem saldo", pageState.reelsAccumulated);
     if (status === 401 || status === 403) {
-      return fail("A HikerAPI recusou o acesso (chave inválida ou sem saldo). Verifique em hikerapi.com.");
+      return switchSource(admin, search, state, "chave recusada", pageState.reelsAccumulated);
     }
     // Temporário (rede, 429, 5xx) — libera o claim; o próximo poll/cron tenta de novo.
     console.error(
@@ -406,7 +629,7 @@ async function advanceWithHiker(
   const existingReels = pageState.pagesProcessed === 0
     ? []
     : ((existingProfile?.videos_data ?? []) as InspirationReelPayload[]);
-  const merged = dedupByShortCode([...existingReels, ...newReels]);
+  const merged = mergeReels(existingReels, newReels);
 
   const firstUser = items[0]?.user;
   await saveToHistory(
@@ -514,11 +737,14 @@ export async function advanceSearch(
       return { status: "error", error: `Limite de ${MAX_PAGES} páginas atingido.` };
     }
 
-    // Fonte principal: HikerAPI (lista completa de reels). Sem a chave, segue
-    // com a ScrapeCreators abaixo.
-    if (hikerConfigured()) {
-      return await advanceWithHiker(admin, search, pageState, nowIso);
+    const state = readSourceState(search);
+    if (!state) {
+      const message = "Nenhuma fonte de busca configurada.";
+      await finish(admin, search.id, { status: "error", error_message: message, finished_at: nowIso });
+      return { status: "error", error: message };
     }
+    if (state.source === "hiker") return await advanceWithHiker(admin, search, pageState, state, nowIso);
+    if (state.source === "apify") return await advanceWithApify(admin, search, pageState, state);
 
     // Chama ScrapeCreators
     let response;
@@ -531,15 +757,8 @@ export async function advanceSearch(
       // chave inválida (401). Antes caíam no "temporário" abaixo e a busca
       // ficava tentando a cada poll até expirar em 3h, sem dizer o motivo.
       if (msg.includes("HTTP 402") || msg.includes("HTTP 401")) {
-        const reason = msg.includes("HTTP 402")
-          ? "Os créditos da ScrapeCreators acabaram. Recarregue em scrapecreators.com ou use a fonte \"Conta leitora\"."
-          : "A chave da ScrapeCreators foi recusada (SCRAPECREATORS_API_KEY inválida).";
-        await finish(admin, search.id, {
-          status: "error",
-          error_message: reason,
-          finished_at: nowIso,
-        });
-        return { status: "error", error: reason };
+        const reason = msg.includes("HTTP 402") ? "sem créditos" : "chave recusada";
+        return await switchSource(admin, search, state, reason, pageState.reelsAccumulated);
       }
 
       // Erros permanentes
@@ -600,8 +819,12 @@ export async function advanceSearch(
       .eq("username", search.username)
       .maybeSingle();
 
-    const existingReels = (existingProfile?.videos_data ?? []) as InspirationReelPayload[];
-    const merged = dedupByShortCode([...existingReels, ...newReels]);
+    // Busca nova substitui o histórico; os links salvos da vez passada já venceram.
+    const startsFresh = pageState.pagesProcessed === 0 && !state.keepSaved && newReels.length > 0;
+    const existingReels = startsFresh
+      ? []
+      : ((existingProfile?.videos_data ?? []) as InspirationReelPayload[]);
+    const merged = mergeReels(existingReels, newReels);
 
     // Extrai info de perfil do primeiro item (se disponível)
     const firstMedia = response.items[0]?.media;
@@ -649,7 +872,7 @@ export async function advanceSearch(
           const extraReels = recheckResponse.items.map((item, i) =>
             normalizeReelItem(item, search.username, pageState.reelsAccumulated + response.items.length + i)
           );
-          const mergedWithExtra = dedupByShortCode([...merged, ...extraReels]);
+          const mergedWithExtra = mergeReels(merged, extraReels);
 
           // Atualiza estado com o novo cursor da verificação
           const recheckCursor = recheckResponse.paging_info.max_id;
