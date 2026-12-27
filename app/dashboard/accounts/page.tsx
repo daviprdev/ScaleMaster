@@ -541,6 +541,8 @@ export default function AccountsPage() {
   const [notification, setNotification] = useState<{
     type: "success" | "error";
     message: string;
+    /** Trechos coloridos (verde/vermelho); quando presentes, substituem `message` na tela. */
+    parts?: { text: string; tone: "success" | "danger" }[];
   } | null>(null);
 
   const [userApps, setUserApps] = useState<UserMetaApp[]>([]);
@@ -1108,8 +1110,8 @@ export default function AccountsPage() {
     let done = 0;
     let succeeded = 0;
     // Resultado da verificação de publicação por conta (só leitura na Meta).
-    const blocked: string[] = [];
-    let liberadas = 0;
+    // Contas com erro: falha na chamada ou suspensas (não podem publicar).
+    const comErro = new Set<string>();
     try {
       const results = await Promise.allSettled(
         ids.map((id) =>
@@ -1124,34 +1126,41 @@ export default function AccountsPage() {
               setBulkSyncProgress({ done, total: ids.length });
               try {
                 const data = (await res.json()) as { publish_check?: { can_publish: boolean; summary: string } | null };
-                if (data.publish_check?.can_publish) liberadas++;
-                else if (data.publish_check) {
-                  const name = accounts.find((a) => a.id === id)?.username ?? id.slice(0, 8);
-                  blocked.push(`@${name}`);
-                }
+                if (data.publish_check && !data.publish_check.can_publish) comErro.add(id);
               } catch { /* sem body */ }
               if (!res.ok) throw new Error(id);
             })
             .catch((err) => {
-              done += 1;
-              setBulkSyncProgress({ done, total: ids.length });
+              if (!(err instanceof Error && err.message === id)) {
+                done += 1;
+                setBulkSyncProgress({ done, total: ids.length });
+              }
+              comErro.add(id);
               throw err;
             })
         )
       );
       // Cada chamada já persiste has_active_stories/active_stories_count no
       // banco — fetchAccounts() abaixo reflete tudo de uma vez.
-      succeeded = results.filter((r) => r.status === "fulfilled").length;
+      results.forEach((r, i) => { if (r.status === "rejected") comErro.add(ids[i]); });
       await fetchAccounts();
-      const failed = ids.length - succeeded;
+      const erro = comErro.size;
+      succeeded = ids.length - erro;
+      const okText = `${succeeded} conta${succeeded !== 1 ? "s" : ""} sincronizada${succeeded !== 1 ? "s" : ""}`;
+      const erroText = `${erro} com erro`;
+      // decisão: parte boa em verde, erro (falha ou suspensa) em vermelho, sem listar @.
       setNotification({
-        type: succeeded === 0 || blocked.length > 0 ? "error" : "success",
-        message:
-          `${succeeded} conta${succeeded !== 1 ? "s" : ""} sincronizada${succeeded !== 1 ? "s" : ""}` +
-          (failed > 0 ? `, ${failed} com erro.` : ".") +
-          (blocked.length > 0
-            ? ` Suspensas: ${blocked.slice(0, 5).join(", ")}${blocked.length > 5 ? ` e mais ${blocked.length - 5}` : ""}.`
-            : liberadas > 0 ? ` ${liberadas} ${liberadas !== 1 ? "normais" : "normal"}.` : ""),
+        type: erro === 0 ? "success" : "error",
+        message: erro > 0 ? `${okText}, ${erroText}.` : `${okText}.`,
+        parts:
+          erro === 0
+            ? undefined
+            : succeeded === 0
+              ? [{ text: `${erroText}.`, tone: "danger" }]
+              : [
+                  { text: `${okText}, `, tone: "success" },
+                  { text: `${erroText}.`, tone: "danger" },
+                ],
       });
       setSelectedIds(new Set());
       setSelectMode(false);
@@ -1159,7 +1168,7 @@ export default function AccountsPage() {
       setBulkSyncing(false);
       setBulkSyncProgress(null);
     }
-  }, [selectedIds, fetchAccounts, accounts]);
+  }, [selectedIds, fetchAccounts]);
 
   const handleBulkMove = useCallback(async (folderId: string | null) => {
     const ids = Array.from(selectedIds);
@@ -2464,16 +2473,26 @@ export default function AccountsPage() {
             transition={{ duration: 0.2 }}
             className={cn(
               "flex items-start gap-2.5 px-4 py-3 rounded-xl text-sm",
-              notification.type === "success"
-                ? "bg-success-soft border border-success/20 text-success"
-                : "bg-danger-soft border border-danger/20 text-danger"
+              notification.parts && notification.parts.some((p) => p.tone === "success")
+                ? "bg-surface border border-line text-ink-2"
+                : notification.type === "success"
+                  ? "bg-success-soft border border-success/20 text-success"
+                  : "bg-danger-soft border border-danger/20 text-danger"
             )}
           >
-            {notification.type === "success"
-              ? <CheckCircle2 size={16} className="mt-0.5 flex-shrink-0" />
-              : <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />
+            {notification.parts && notification.parts.some((p) => p.tone === "success")
+              ? <RefreshCw size={16} className="mt-0.5 flex-shrink-0 text-success" />
+              : notification.type === "success"
+                ? <CheckCircle2 size={16} className="mt-0.5 flex-shrink-0" />
+                : <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />
             }
-            <span className="flex-1 whitespace-pre-line">{notification.message}</span>
+            <span className="flex-1 whitespace-pre-line">
+              {notification.parts
+                ? notification.parts.map((p, i) => (
+                    <span key={i} className={p.tone === "success" ? "text-success" : "text-danger"}>{p.text}</span>
+                  ))
+                : notification.message}
+            </span>
             <button onClick={() => setNotification(null)} className="text-ink-3 hover:text-ink-2 transition-colors flex-shrink-0">
               <X size={14} />
             </button>
