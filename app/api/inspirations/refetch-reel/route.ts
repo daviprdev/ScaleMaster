@@ -6,9 +6,8 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 /**
- * Re-busca a URL de vídeo de um único Reel (HikerAPI, ou ScrapeCreators como
- * reserva). Usado quando a URL original expirou (CDN do Instagram assina URLs
- * temporárias).
+ * Re-busca a URL de vídeo de um único Reel (HikerAPI). Usado quando a URL
+ * original expirou (o CDN do Instagram assina URLs temporárias).
  */
 export async function POST(req: NextRequest) {
   const supabase = await createClient();
@@ -17,7 +16,7 @@ export async function POST(req: NextRequest) {
 
   if (!reelSourceConfigured()) {
     return NextResponse.json(
-      { error: "Nenhuma fonte configurada (HIKERAPI_KEY ou SCRAPECREATORS_API_KEY)." },
+      { error: "Nenhuma fonte configurada (HIKERAPI_KEY)." },
       { status: 503 }
     );
   }

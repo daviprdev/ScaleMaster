@@ -7,23 +7,18 @@
  *      (status 'running').
  *   2. `advanceSearch` avança a busca (polling da página ou cron
  *      finalize-inspiration-scrapes) e salva em `scraped_profiles`.
- *   3. Fontes, nesta ordem, só as configuradas: HikerAPI → Apify →
- *      ScrapeCreators. Quando uma fica sem saldo (ou recusa a chave), a MESMA
- *      busca continua na próxima, mantendo os reels que já vieram.
+ *   3. Fontes, nesta ordem, só as configuradas: HikerAPI → Apify. Quando a
+ *      primeira fica sem saldo (ou recusa a chave), a MESMA busca continua na
+ *      outra, mantendo os reels que já vieram.
  *
- * Todas buscam o perfil inteiro. A ScrapeCreators fica por último porque não
- * traz reels fixados nem legenda (a legenda custa 1 crédito por reel).
+ * As duas buscam o perfil inteiro, mas só a HikerAPI abre perfil restrito (18+):
+ * a Apify acessa sem login.
  *
  * Claim atômico (`processing_until`) impede que página e cron avancem a
  * mesma busca ao mesmo tempo.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import {
-  fetchUserReels,
-  fetchPostDetail,
-  type ReelItem,
-} from "@/lib/scrapecreators-client";
 import {
   hikerConfigured,
   hikerUserByUsername,
@@ -132,7 +127,7 @@ export function normalizeUsername(raw: string): string {
   return raw.trim().replace(/^@/, "").replace(/\/+$/, "").toLowerCase();
 }
 
-// ── Normalização de ReelItem (ScrapeCreators) → InspirationReelPayload ────────
+// ── Normalização de cada fonte → InspirationReelPayload ───────────────────────
 
 function str(v: unknown): string | null {
   return typeof v === "string" && v.trim() !== "" ? v : null;
@@ -143,63 +138,6 @@ function num(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** Extrai a melhor URL de vídeo disponível. */
-function extractVideoUrl(media: ReelItem["media"]): string {
-  const versions = media.video_versions;
-  if (Array.isArray(versions) && versions.length > 0) {
-    // Pega a de maior resolução (maior width)
-    const sorted = [...versions].sort((a, b) => (b.width ?? 0) - (a.width ?? 0));
-    return sorted[0]?.url ?? "";
-  }
-  return "";
-}
-
-/** Extrai thumbnail. */
-function extractThumbnail(media: ReelItem["media"]): string | null {
-  if (str(media.display_uri)) return media.display_uri!;
-  const candidates = media.image_versions2?.candidates;
-  if (Array.isArray(candidates) && candidates.length > 0) {
-    const sorted = [...candidates].sort((a, b) => (b.width ?? 0) - (a.width ?? 0));
-    return sorted[0]?.url ?? null;
-  }
-  return null;
-}
-
-/**
- * Converte um ReelItem da ScrapeCreators no formato interno do Scale Master.
- *
- * A legenda vem de `caption.text` quando disponível. A documentação informa
- * que a listagem pode não trazer legendas — nesse caso, `originalCaption`
- * fica null e pode ser complementado via fetchPostDetail.
- */
-export function normalizeReelItem(
-  item: ReelItem,
-  fallbackUsername: string,
-  index: number
-): InspirationReelPayload {
-  const m = item.media;
-  const captionText = m.caption?.text ?? null;
-  const owner = m.owner?.username ?? m.user?.username ?? fallbackUsername;
-  const shortCode = m.code ?? "";
-  const permalink = m.url || (shortCode ? `https://www.instagram.com/reel/${shortCode}/` : null);
-
-  return {
-    id: m.pk ?? m.id ?? shortCode ?? String(index),
-    shortCode,
-    thumbnailUrl: extractThumbnail(m),
-    videoUrl: extractVideoUrl(m),
-    caption: captionText ?? "",
-    originalCaption: captionText,
-    sourceUrl: permalink,
-    views: num(m.play_count ?? m.ig_play_count),
-    likes: num(m.like_count),
-    comments: num(m.comment_count),
-    duration: num(m.video_duration),
-    owner,
-    gradient: GRADIENTS[index % GRADIENTS.length],
-  };
-}
-
 /** Converte uma mídia da HikerAPI no formato interno do Scale Master. */
 export function normalizeHikerMedia(
   m: HikerMedia,
@@ -207,8 +145,7 @@ export function normalizeHikerMedia(
   index: number
 ): InspirationReelPayload {
   const shortCode = m.code ?? "";
-  // A HikerAPI devolve "" para reel sem legenda — já é a legenda definitiva,
-  // não precisa do enrichCaptions da ScrapeCreators.
+  // A HikerAPI devolve "" para reel sem legenda — já é a legenda definitiva.
   const captionText = typeof m.caption_text === "string" ? m.caption_text : "";
   // view_count costuma vir 0 em reels; play_count é o número que o Instagram mostra.
   const views = num(m.play_count) || num(m.view_count);
@@ -251,40 +188,6 @@ export function normalizeApifyReel(
     owner: r.sourceUsername ?? fallbackUsername,
     gradient: GRADIENTS[index % GRADIENTS.length],
   };
-}
-
-/**
- * Complementa legendas ausentes chamando o endpoint de detalhe do post.
- * Custa 1 crédito por reel, então vai só nos mais vistos.
- * Só chama para itens que realmente precisam (originalCaption === null).
- */
-async function enrichCaptions(
-  reels: InspirationReelPayload[],
-  maxEnrichments = 20
-): Promise<void> {
-  const missing = reels.filter((r) => r.originalCaption === null && r.sourceUrl);
-  const toEnrich = missing.sort((a, b) => b.views - a.views).slice(0, maxEnrichments);
-
-  const enrichOne = async (reel: InspirationReelPayload) => {
-    try {
-      const detail = await fetchPostDetail(reel.sourceUrl!);
-      const edges = detail.data?.xdt_shortcode_media?.edge_media_to_caption?.edges;
-      if (edges && edges.length > 0) {
-        const text = edges[0].node.text;
-        reel.originalCaption = text;
-        reel.caption = text;
-      } else {
-        // Endpoint respondeu mas sem legenda → marca como vazia (não null)
-        reel.originalCaption = "";
-      }
-    } catch {
-      // Falha no enrichment não quebra a busca — legenda fica null
-    }
-  };
-  // Em grupos de 5: um por um, 20 chamadas podiam passar do tempo do claim.
-  for (let i = 0; i < toEnrich.length; i += 5) {
-    await Promise.all(toEnrich.slice(i, i + 5).map(enrichOne));
-  }
 }
 
 // ── Persistência no histórico ─────────────────────────────────────────────────
@@ -391,12 +294,11 @@ function writePageState(state: PageState): string[] {
 //   [3] = por que as fontes anteriores pararam (vai na mensagem de erro)
 //   [4] = "1" quando o usuário escolheu a fonte: só ela é usada, sem troca
 
-export type SourceName = "hiker" | "apify" | "scrapecreators";
+export type SourceName = "hiker" | "apify";
 
 export const SOURCE_LABEL: Record<SourceName, string> = {
   hiker: "HikerAPI",
   apify: "Apify",
-  scrapecreators: "ScrapeCreators",
 };
 
 interface SourceState {
@@ -412,7 +314,6 @@ export function configuredSources(): SourceName[] {
   const sources: SourceName[] = [];
   if (hikerConfigured()) sources.push("hiker");
   if (apifyConfigured()) sources.push("apify");
-  if (process.env.SCRAPECREATORS_API_KEY?.trim()) sources.push("scrapecreators");
   return sources;
 }
 
@@ -424,7 +325,7 @@ export function chosenSourceState(source: SourceName): string[] {
 function readSourceState(search: SearchRow): SourceState | null {
   const [source, runId, keep, reasons, chosen] = search.fallback_run_ids ?? [];
   const current = (source || configuredSources()[0]) as SourceName | undefined;
-  if (!current) return null;
+  if (!current || !Object.hasOwn(SOURCE_LABEL, current)) return null;
   return {
     source: current,
     runId: runId ?? "",
@@ -509,9 +410,9 @@ async function advanceWithApify(
       return { status: "running" };
     }
 
-    const items = await listRunReels(run.datasetId, search.username);
+    const { reels: items, emptyReason } = await listRunReels(run.datasetId, search.username);
     if (items.length === 0) {
-      return await switchSource(admin, search, state, "nenhum reel público encontrado", saved);
+      return await switchSource(admin, search, state, emptyReason, saved);
     }
 
     const { data: existingProfile } = await (admin as any)
@@ -670,7 +571,7 @@ async function advanceWithHiker(
 // ── advanceSearch ─────────────────────────────────────────────────────────────
 
 /**
- * Avança uma busca: processa a próxima página de ScrapeCreators.
+ * Avança uma busca: dá o próximo passo na fonte atual.
  * Seguro para chamadas concorrentes (claim atômico).
  *
  * Cada chamada processa UMA página e retorna. O polling/cron chama
@@ -743,214 +644,9 @@ export async function advanceSearch(
       await finish(admin, search.id, { status: "error", error_message: message, finished_at: nowIso });
       return { status: "error", error: message };
     }
-    if (state.source === "hiker") return await advanceWithHiker(admin, search, pageState, state, nowIso);
-    if (state.source === "apify") return await advanceWithApify(admin, search, pageState, state);
-
-    // Chama ScrapeCreators
-    let response;
-    try {
-      response = await fetchUserReels(search.username, pageState.cursor);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-
-      // Erros permanentes de conta da ScrapeCreators: sem créditos (402) ou
-      // chave inválida (401). Antes caíam no "temporário" abaixo e a busca
-      // ficava tentando a cada poll até expirar em 3h, sem dizer o motivo.
-      if (msg.includes("HTTP 402") || msg.includes("HTTP 401")) {
-        const reason = msg.includes("HTTP 402") ? "sem créditos" : "chave recusada";
-        return await switchSource(admin, search, state, reason, pageState.reelsAccumulated);
-      }
-
-      // Erros permanentes
-      if (msg.includes("HTTP 404") || msg.includes("HTTP 403")) {
-        await finish(admin, search.id, {
-          status: "error",
-          error_message: `Perfil @${search.username} não encontrado ou não é público.`,
-          finished_at: nowIso,
-        });
-        return { status: "error", error: `Perfil não encontrado ou não é público.` };
-      }
-
-      // Erro temporário — libera o claim para retentar
-      console.error(`[inspiration-scrape] busca ${search.id} falhou nesta tentativa:`, msg);
-      await finish(admin, search.id, {});
-      return { status: "running" };
-    }
-
-    if (!response.success || !Array.isArray(response.items)) {
-      console.error(`[inspiration-scrape] resposta inválida para @${search.username}:`, response.status);
-      await finish(admin, search.id, {});
-      return { status: "running" };
-    }
-
-    // Página vazia com more_available = true → inconsistência
-    if (response.items.length === 0 && response.paging_info.more_available) {
-      console.warn(`[inspiration-scrape] @${search.username}: página vazia mas more_available=true`);
-      await finish(admin, search.id, {
-        status: "error",
-        error_message: "A fonte retornou uma página vazia indicando que há mais conteúdo. Coleta parcial.",
-        finished_at: nowIso,
-      });
-      return { status: "error", error: "Página vazia inesperada. Coleta parcial." };
-    }
-
-    // Cursor repetido → loop detectado
-    const nextCursor = response.paging_info.max_id;
-    if (nextCursor && nextCursor === pageState.cursor) {
-      console.warn(`[inspiration-scrape] @${search.username}: cursor repetido, interrompendo`);
-      await finish(admin, search.id, {
-        status: "error",
-        error_message: "Cursor de paginação repetido. Coleta parcial.",
-        finished_at: nowIso,
-      });
-      return { status: "error", error: "Cursor repetido. Coleta parcial." };
-    }
-
-    // Normaliza os itens desta página
-    const newReels = response.items.map((item, i) =>
-      normalizeReelItem(item, search.username, pageState.reelsAccumulated + i)
-    );
-
-    // Carrega reels existentes do histórico para merge
-    const { data: existingProfile } = await (admin as any)
-      .from("scraped_profiles")
-      .select("videos_data, profile_pic_url, full_name")
-      .eq("user_id", search.user_id)
-      .eq("username", search.username)
-      .maybeSingle();
-
-    // Busca nova substitui o histórico; os links salvos da vez passada já venceram.
-    const startsFresh = pageState.pagesProcessed === 0 && !state.keepSaved && newReels.length > 0;
-    const existingReels = startsFresh
-      ? []
-      : ((existingProfile?.videos_data ?? []) as InspirationReelPayload[]);
-    const merged = mergeReels(existingReels, newReels);
-
-    // Extrai info de perfil do primeiro item (se disponível)
-    const firstMedia = response.items[0]?.media;
-    const profilePicUrl = firstMedia?.owner?.profile_pic_url
-      ?? firstMedia?.user?.profile_pic_url
-      ?? existingProfile?.profile_pic_url
-      ?? null;
-    const fullName = firstMedia?.owner?.full_name
-      ?? firstMedia?.user?.full_name
-      ?? existingProfile?.full_name
-      ?? search.username;
-
-    // Salva incrementalmente no histórico
-    await saveToHistory(admin, search.user_id, search.username, merged, profilePicUrl, fullName);
-
-    // Atualiza estado de paginação
-    const newState: PageState = {
-      cursor: nextCursor ?? null,
-      pagesProcessed: pageState.pagesProcessed + 1,
-      reelsAccumulated: merged.length,
-      userId: pageState.userId,
-    };
-
-    const moreAvailable = response.paging_info.more_available;
-
-    // VERIFICAÇÃO DUPLA: Se a API diz que não há mais páginas, mas a página
-    // atual está cheia (ou quase), pode ser uma inconsistência temporária da
-    // API (rate limit, cache stale). Esperamos um pouco e tentamos novamente
-    // com o mesmo cursor para confirmar se realmente acabou.
-    // Isso evita parar prematuramente em perfis grandes.
-    const PAGE_SIZE_THRESHOLD = 10; // Se a página tem >= 10 itens, desconfiamos de "fim"
-    let confirmedEnd = !moreAvailable;
-
-    if (!moreAvailable && response.items.length >= PAGE_SIZE_THRESHOLD && pageState.pagesProcessed < MAX_PAGES) {
-      console.log(`[inspiration-scrape] @${search.username}: API disse fim mas página tem ${response.items.length} itens. Verificando novamente em 2s...`);
-      await new Promise(resolve => setTimeout(resolve, 2000));
-
-      try {
-        const recheckResponse = await fetchUserReels(search.username, pageState.cursor);
-        if (recheckResponse.success && recheckResponse.items.length > 0) {
-          // Ainda tem conteúdo! Não é o fim.
-          console.log(`[inspiration-scrape] @${search.username}: Verificação encontrou mais ${recheckResponse.items.length} itens. Continuando...`);
-          confirmedEnd = false;
-          // Processamos esses novos itens também
-          const extraReels = recheckResponse.items.map((item, i) =>
-            normalizeReelItem(item, search.username, pageState.reelsAccumulated + response.items.length + i)
-          );
-          const mergedWithExtra = mergeReels(merged, extraReels);
-
-          // Atualiza estado com o novo cursor da verificação
-          const recheckCursor = recheckResponse.paging_info.max_id;
-          const recheckMore = recheckResponse.paging_info.more_available;
-
-          // Salva incrementalmente
-          await saveToHistory(admin, search.user_id, search.username, mergedWithExtra, profilePicUrl, fullName);
-
-          const newStateAfterRecheck: PageState = {
-            cursor: recheckCursor ?? null,
-            pagesProcessed: pageState.pagesProcessed + 1, // Conta a página original + esta verificação como progresso
-            reelsAccumulated: mergedWithExtra.length,
-            userId: pageState.userId,
-          };
-
-          if (!recheckMore) {
-            // Agora sim, acabou de verdade (ou após a verificação)
-            await enrichCaptions(mergedWithExtra);
-            if (mergedWithExtra.some((r) => r.originalCaption !== null)) {
-              await saveToHistory(admin, search.user_id, search.username, mergedWithExtra, profilePicUrl, fullName);
-            }
-            const pinnedNote = "Nota: Reels fixados podem não estar incluídos (limitação da fonte).";
-            await finish(admin, search.id, {
-              status: "done",
-              reel_count: mergedWithExtra.length,
-              error_message: pinnedNote,
-              finished_at: new Date().toISOString(),
-              run_ids: writePageState(newStateAfterRecheck),
-            });
-            console.log(`[inspiration-scrape] @${search.username}: ${mergedWithExtra.length} reels salvos em ${newStateAfterRecheck.pagesProcessed} páginas (após verificação)`);
-            return { status: "done", reels: mergedWithExtra };
-          } else {
-            // Continua rodando com o novo estado
-            await finish(admin, search.id, {
-              run_ids: writePageState(newStateAfterRecheck),
-              reel_count: mergedWithExtra.length,
-            });
-            return { status: "running" };
-          }
-        }
-      } catch (err) {
-        console.warn(`[inspiration-scrape] @${search.username}: Falha na verificação de fim, assumindo fim real.`, err);
-        // Em caso de erro na verificação, assumimos que acabou mesmo
-      }
-    }
-
-    if (confirmedEnd) {
-      // Coleta terminou — enriquece legendas ausentes
-      await enrichCaptions(merged);
-
-      // Re-salva com legendas enriquecidas
-      if (merged.some((r) => r.originalCaption !== null)) {
-        await saveToHistory(admin, search.user_id, search.username, merged, profilePicUrl, fullName);
-      }
-
-      // Marca como done com aviso sobre reels fixados
-      const pinnedNote = "Nota: Reels fixados podem não estar incluídos (limitação da fonte).";
-      await finish(admin, search.id, {
-        status: "done",
-        reel_count: merged.length,
-        error_message: pinnedNote,
-        finished_at: new Date().toISOString(),
-        run_ids: writePageState(newState),
-      });
-
-      console.log(
-        `[inspiration-scrape] @${search.username}: ${merged.length} reels salvos em ${newState.pagesProcessed} páginas`
-      );
-      return { status: "done", reels: merged };
-    }
-
-    // Mais páginas disponíveis — atualiza estado e retorna running
-    await finish(admin, search.id, {
-      run_ids: writePageState(newState),
-      reel_count: merged.length,
-    });
-
-    return { status: "running" };
+    return state.source === "hiker"
+      ? await advanceWithHiker(admin, search, pageState, state, nowIso)
+      : await advanceWithApify(admin, search, pageState, state);
   } catch (err) {
     // Erro inesperado — libera o claim
     console.error(`[inspiration-scrape] busca ${search.id} falhou:`, err);

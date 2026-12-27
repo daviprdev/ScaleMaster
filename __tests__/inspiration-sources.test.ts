@@ -42,7 +42,6 @@ const apifyItem = (code: string, views = 500) => ({
   id: code, shortCode: code, videoUrl: `https://cdn/apify/${code}`, caption: `apify ${code}`,
   videoPlayCount: views, likesCount: 3, commentsCount: 1, videoDuration: 9.5, ownerUsername: "perfil", ownerFullName: "Perfil X",
 });
-const scItem = (code: string) => ({ media: { pk: code, id: code, code, url: "", taken_at: 0, created_at: "", caption: null, play_count: 7, video_versions: [{ url: `https://cdn/sc/${code}`, width: 1, height: 1 }] } });
 
 let calls: { method: string; url: string; body: any }[] = [];
 let routes: [RegExp, (url: string) => Response][] = [];
@@ -54,7 +53,7 @@ beforeEach(() => {
   vi.stubEnv("HIKERAPI_KEY", "h1");
   vi.stubEnv("APIFY_API_TOKENS", "");
   vi.stubEnv("APIFY_API_TOKEN", "a1");
-  vi.stubEnv("SCRAPECREATORS_API_KEY", "sc1");
+  vi.stubEnv("SCRAPECREATORS_API_KEY", "sc1"); // chave antiga no servidor não pode reativar a fonte
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -94,10 +93,10 @@ async function runToEnd(admin: any, max = 12) {
 }
 
 describe("fontes das Inspirações", () => {
-  it("usa só as configuradas, na ordem HikerAPI, Apify, ScrapeCreators", () => {
-    expect(configuredSources()).toEqual(["hiker", "apify", "scrapecreators"]);
+  it("usa só as configuradas, na ordem HikerAPI, Apify", () => {
+    expect(configuredSources()).toEqual(["hiker", "apify"]);
     vi.stubEnv("HIKERAPI_KEY", "");
-    expect(configuredSources()).toEqual(["apify", "scrapecreators"]);
+    expect(configuredSources()).toEqual(["apify"]);
   });
 
   it("com saldo, a HikerAPI termina sozinha e nada é gasto nas outras", async () => {
@@ -147,19 +146,7 @@ describe("fontes das Inspirações", () => {
     ]);
   });
 
-  it("Apify sem crédito: não inicia run e vai para a ScrapeCreators sem links velhos", async () => {
-    hikerEmpty(); apifyCredit(5, 4.99);
-    routes.push([/user\/reels/, () => json({ success: true, items: [scItem("A")], paging_info: { max_id: null, more_available: false } })]);
-    routes.push([/instagram\/post/, () => json({ data: { xdt_shortcode_media: { edge_media_to_caption: { edges: [{ node: { text: "legenda" } }] } } } })]);
-    const { admin } = fakeAdmin(newSearch(), { videos_data: [{ id: "A", shortCode: "A", videoUrl: "vencido", views: 1, originalCaption: "" }, { id: "V", shortCode: "V", videoUrl: "vencido", views: 1 }] });
-    const r = await runToEnd(admin);
-    expect(r.status === "done" && r.reels).toHaveLength(1);
-    expect(r.status === "done" && r.reels[0]).toMatchObject({ videoUrl: "https://cdn/sc/A", originalCaption: "legenda" });
-    expect(calls.some((c) => c.method === "POST")).toBe(false);
-  });
-
   it("crédito da Apify que acaba no meio não passa por lista completa", async () => {
-    vi.stubEnv("SCRAPECREATORS_API_KEY", "");
     hikerEmpty(); apifyCredit(5, 4.74); apifyStart(); apifyRun("SUCCEEDED", 0.26);
     apifyItems(Array.from({ length: 100 }, (_, i) => apifyItem(`R${i}`)));
     const { admin, db } = fakeAdmin(newSearch());
@@ -170,12 +157,12 @@ describe("fontes das Inspirações", () => {
 
   it("tudo sem saldo: erro diz o motivo de cada fonte", async () => {
     hikerEmpty(); apifyCredit(5, 5);
-    routes.push([/scrapecreators/, () => json({}, 402)]);
     const { admin, db } = fakeAdmin(newSearch());
     const r = await runToEnd(admin);
     expect(r.status === "error" && r.error).toBe(
-      "Nenhuma fonte conseguiu terminar a busca (HikerAPI: sem saldo; Apify: sem crédito neste mês; ScrapeCreators: sem créditos)."
+      "Nenhuma fonte conseguiu terminar a busca (HikerAPI: sem saldo; Apify: sem crédito neste mês)."
     );
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
     expect(db.search.status).toBe("error");
   });
 
@@ -202,11 +189,23 @@ describe("fontes das Inspirações", () => {
     expect(calls.every((c) => c.url.includes("hikerapi"))).toBe(true);
   });
 
+  it.each([
+    [{ error: "restricted_page", errorDescription: "Restricted access" }, /restrito para maiores de 18/],
+    [{ url: "https://www.instagram.com/perfil" }, /restrito para maiores de 18/],
+    [{ error: "not_found", errorDescription: "Post does not exist" }, /não conseguiu ler o perfil \(not_found: Post does not exist\)/],
+  ])("Apify sem reels diz o motivo: %o", async (item, message) => {
+    apifyCredit(5, 0); apifyStart(); apifyRun("SUCCEEDED"); apifyItems([item]);
+    const saved = { videos_data: [{ shortCode: "V" }] };
+    const { admin, db } = fakeAdmin(newSearch({ fallback_run_ids: chosenSourceState("apify") }), saved);
+    const r = await runToEnd(admin);
+    expect(r.status === "error" && r.error).toMatch(message);
+    expect(db.profile).toBe(saved);
+  });
+
   it("nenhum token aparece no que é gravado", async () => {
     vi.stubEnv("APIFY_API_TOKEN", "TOKENSECRETO");
     hikerEmpty();
     routes.push([/apify/, () => json({ error: { type: "user-or-token-not-found" } }, 401)]);
-    routes.push([/scrapecreators/, () => json({}, 402)]);
     const { admin, db } = fakeAdmin(newSearch());
     await runToEnd(admin);
     expect(JSON.stringify(db)).not.toContain("TOKENSECRETO");
@@ -223,9 +222,15 @@ describe("mergeReels", () => {
 });
 
 describe("Re-buscar do card", () => {
-  it("sem saldo na HikerAPI usa a ScrapeCreators", async () => {
+  it("sem saldo na HikerAPI devolve o erro 402 para a rota avisar", async () => {
     hikerEmpty();
-    routes.push([/instagram\/post/, () => json({ data: { xdt_shortcode_media: { video_url: "https://cdn/novo" } } })]);
-    expect(await fetchFreshVideoUrl("ABC")).toBe("https://cdn/novo");
+    await expect(fetchFreshVideoUrl("ABC")).rejects.toThrow("HTTP 402");
+  });
+});
+
+describe("busca antiga presa à ScrapeCreators", () => {
+  it("encerra com aviso em vez de ficar rodando", async () => {
+    const { admin } = fakeAdmin(newSearch({ fallback_run_ids: ["scrapecreators", "", "", "", "1"] }));
+    expect((await advanceSearch(admin, "s1")).status).toBe("error");
   });
 });

@@ -6,7 +6,7 @@ export const runtime = "nodejs";
  * POST /api/inspirations/scrape/recover
  *
  * Rota desativada: a recuperação de buscas órfãs era específica da Apify
- * (lia datasets de runs antigos). Com a migração para ScrapeCreators, não
+ * (lia datasets de runs antigos). Com a mudança de fonte, não
  * há mais runs/datasets externos para recuperar.
  *
  * Mantida como stub para não quebrar chamadas do admin panel — retorna
@@ -17,7 +17,7 @@ export async function POST(_req: NextRequest) {
     imported: [],
     skipped: [],
     message:
-      "A recuperação de buscas órfãs foi descontinuada após a migração para ScrapeCreators. " +
+      "A recuperação de buscas órfãs foi descontinuada após a mudança de fonte. " +
       "Buscas antigas da Apify já foram processadas ou expiraram.",
   });
 }

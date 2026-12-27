@@ -6,8 +6,8 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 /**
- * Renovação de URLs de vídeo expiradas — EM LOTE via HikerAPI (ou ScrapeCreators
- * como reserva, ver lib/reel-video-url.ts).
+ * Renovação de URLs de vídeo expiradas — EM LOTE via HikerAPI
+ * (ver lib/reel-video-url.ts).
  *
  * Contexto: as URLs de vídeo do CDN do Instagram (fbcdn) são ASSINADAS e
  * expiram em poucas horas. Quando o usuário raspa um perfil grande e só depois
@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
 
   if (!reelSourceConfigured()) {
     return NextResponse.json(
-      { error: "Nenhuma fonte configurada (HIKERAPI_KEY ou SCRAPECREATORS_API_KEY)." },
+      { error: "Nenhuma fonte configurada (HIKERAPI_KEY)." },
       { status: 503 }
     );
   }

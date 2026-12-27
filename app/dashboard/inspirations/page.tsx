@@ -88,13 +88,12 @@ interface ReaderAccountLite {
 }
 
 // ── Importing Modal ───────────────────────────────────────────────
-type SearchSource = "auto" | "hiker" | "apify" | "scrapecreators";
+type SearchSource = "auto" | "hiker" | "apify";
 
 const SEARCH_SOURCES: { key: SearchSource; label: string; hint: string }[] = [
-  { key: "auto", label: "Automático", hint: "Usa a HikerAPI e, se ficar sem saldo, continua pela Apify e depois pela ScrapeCreators." },
-  { key: "hiker", label: "HikerAPI", hint: "Só HikerAPI: gasta 1 requisição a cada 12 reels." },
-  { key: "apify", label: "Apify", hint: "Só Apify: gasta o crédito do mês por reel encontrado." },
-  { key: "scrapecreators", label: "ScrapeCreators", hint: "Só ScrapeCreators: não traz reels fixados e só busca a legenda dos 20 mais vistos." },
+  { key: "auto", label: "Automático", hint: "Usa a HikerAPI e, se ficar sem saldo, continua pela Apify." },
+  { key: "hiker", label: "HikerAPI", hint: "Só HikerAPI: gasta 1 requisição a cada 12 reels e abre perfil restrito (18+)." },
+  { key: "apify", label: "Apify", hint: "Só Apify: gasta o crédito do mês por reel encontrado e não abre perfil restrito (18+)." },
 ];
 
 function ImportingModal({ username, done, sourceLabel }: { username: string; done: boolean; sourceLabel: string }) {
@@ -358,7 +357,7 @@ export default function InspiracoesPage() {
   const [readerAccounts, setReaderAccounts] = useState<ReaderAccountLite[]>([]);
   const [selectedReaderId, setSelectedReaderId] = useState("");
   // Quantidade de reels na fonte dedicada. 0 = todos (padrão) — a conta
-  // leitora pagina o perfil inteiro via instagrapi (alternativa à ScrapeCreators).
+  // leitora pagina o perfil inteiro via instagrapi (alternativa às APIs).
   const [readerLimit, setReaderLimit] = useState(0);
   const [sortBy, setSortBy] = useState<SortKey>("views");
   const [showFilters, setShowFilters] = useState(false);
@@ -518,7 +517,7 @@ export default function InspiracoesPage() {
     }
 
     // A raspagem roda no cron (a cada ~10 min na 1ª calibração) — polling mais
-    // longo que o da ScrapeCreators, que é síncrono via paginação direta.
+    // longo que o das APIs.
     const MAX_POLLS = 180; // 180 × 5s = 15 min (perfil grande + fila do cron)
     for (let i = 0; i < MAX_POLLS; i++) {
       await new Promise<void>((r) => setTimeout(r, 5000));

@@ -30,6 +30,7 @@ const USD_PER_REEL = 0.0026;
 const FIELDS = [
   "id", "shortCode", "caption", "url", "videoUrl", "displayUrl", "likesCount", "commentsCount",
   "videoPlayCount", "videoViewCount", "videoDuration", "ownerUsername", "ownerFullName",
+  "error", "errorDescription",
 ].join(",");
 
 /**
@@ -137,14 +138,35 @@ export interface ApifyReel extends ScrapedReel {
   fullName: string | null;
 }
 
+export interface ApifyRunReels {
+  reels: ApifyReel[];
+  /** Quando não veio nenhum reel: o motivo, para mostrar ao usuário. */
+  emptyReason: string;
+}
+
+/**
+ * O actor acessa sem login. Perfil restrito (18+) abre só para quem está
+ * logado: ele termina com sucesso e devolve um item de aviso, sem vídeo.
+ */
+function describeEmpty(problem: string): string {
+  if (problem && !/restrict|login|log in|age/i.test(problem)) {
+    return `não conseguiu ler o perfil (${problem.slice(0, 150)})`;
+  }
+  return "não veio nenhum reel. O perfil deve ser restrito para maiores de 18 anos ou privado, e o Apify acessa sem login";
+}
+
 /** Todos os reels com vídeo que o run gravou. */
-export async function listRunReels(datasetId: string, username: string): Promise<ApifyReel[]> {
+export async function listRunReels(datasetId: string, username: string): Promise<ApifyRunReels> {
   const reels: ApifyReel[] = [];
+  let problem = "";
   for (let offset = 0; ; offset += PAGE_SIZE) {
     const params = new URLSearchParams({ offset: String(offset), limit: String(PAGE_SIZE), fields: FIELDS });
     const items = await getWithAnyToken(`/datasets/${encodeURIComponent(datasetId)}/items?${params}`);
     if (!Array.isArray(items)) throw new ApifySourceError("Apify: lista em formato inesperado", true);
     items.forEach((item, i) => {
+      if (!problem && typeof item.error === "string") {
+        problem = [item.error, item.errorDescription].filter((t) => typeof t === "string" && t).join(": ");
+      }
       const reel = normalizeScrapedReel(item, username, offset + i);
       if (!isUsableReel(reel)) return;
       reels.push({
@@ -154,7 +176,7 @@ export async function listRunReels(datasetId: string, username: string): Promise
         fullName: typeof item.ownerFullName === "string" && item.ownerFullName ? item.ownerFullName : null,
       });
     });
-    if (items.length < PAGE_SIZE) return reels;
+    if (items.length < PAGE_SIZE) return { reels, emptyReason: describeEmpty(problem) };
   }
 }
 

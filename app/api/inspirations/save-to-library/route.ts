@@ -197,7 +197,7 @@ export async function POST(req: NextRequest) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[save-to-library] reel ${reel.shortCode || reel.id}:`, msg);
       errors++;
-      // URL assinada do CDN morta → renovável via ScrapeCreators. Storage/DB e
+      // URL assinada do CDN morta → renovável via HikerAPI. Storage/DB e
       // demais erros não se resolvem trocando a URL.
       const expired = /HTTP 403|fetch failed|muito pequeno/i.test(msg);
       failures.push({

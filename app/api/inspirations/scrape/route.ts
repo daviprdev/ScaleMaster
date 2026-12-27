@@ -20,11 +20,11 @@ export async function POST(req: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
 
-  // Precisa de pelo menos uma fonte: HikerAPI, Apify ou ScrapeCreators.
+  // Precisa de pelo menos uma fonte: HikerAPI ou Apify.
   const sources = configuredSources();
   if (sources.length === 0) {
     return NextResponse.json({
-      error: "Nenhuma fonte configurada (HIKERAPI_KEY, APIFY_API_TOKEN ou SCRAPECREATORS_API_KEY). Adicione a variável de ambiente e faça um novo deploy.",
+      error: "Nenhuma fonte configurada (HIKERAPI_KEY ou APIFY_API_TOKEN). Adicione a variável de ambiente e faça um novo deploy.",
     }, { status: 503 });
   }
 
