@@ -1,6 +1,6 @@
 # Aba Fila — vídeos da fila, um por um
 
-> A fila automática do Postar tem visão própria nesta aba (métrica, ativos e desativados): `docs/fila-automatica.md`. O que segue vale para Modo Ciclo, fila ideal e o histórico. A aba Loop saiu em 25/12/2026.
+> A fila automática do Postar tem visão própria nesta aba (ativos e desativados): `docs/fila-automatica.md`. O que segue vale para Modo Ciclo, fila ideal e o histórico. A aba Loop saiu em 25/12/2026.
 
 Menu PUBLICAÇÃO → **Fila** (`/dashboard/fila`). Escolhe uma pasta da Biblioteca que tem fila rodando e vê cada vídeo dela com posts, média por post e views, e um liga/desliga que tira o vídeo da fila. Serve para não deixar vídeo ruim queimar a fila.
 

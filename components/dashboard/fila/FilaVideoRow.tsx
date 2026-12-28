@@ -25,7 +25,6 @@ export function FilaVideoRow({
   disabled,
   onToggle,
   onPreview,
-  position,
   note,
   offLabel = "Pausado",
 }: {
@@ -36,8 +35,6 @@ export function FilaVideoRow({
   disabled: boolean;
   onToggle: (video: FilaVideo) => void;
   onPreview: (video: FilaVideo) => void;
-  /** Lugar na sequência (fila automática). */
-  position?: number;
   /** Linha embaixo da legenda: por que o vídeo está ou não na fila. */
   note?: React.ReactNode;
   offLabel?: string;
@@ -59,9 +56,6 @@ export function FilaVideoRow({
 
       <div className="min-w-0">
         <p className={cn("truncate text-sm leading-5", caption && !paused ? "text-ink" : "text-ink-3")}>
-          {position !== undefined && (
-            <span className="mr-2 font-mono text-xs tabular-nums text-ink-3">{position}º</span>
-          )}
           {caption ?? "Sem legenda"}
         </p>
         {note && <p className="mt-0.5 hidden text-xs leading-4 text-ink-3 md:block">{note}</p>}

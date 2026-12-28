@@ -17,7 +17,7 @@ import {
   rankSequence,
   type PriorityStrategy,
 } from "@/lib/media-priority";
-import { MAX_MIN_VIEWS, parseMinViews } from "@/lib/fila/auto";
+import { AUTO_QUEUE_MARK } from "@/lib/fila/auto";
 import { AUTO_SQL_FILE, runAutoCampaign } from "@/lib/fila/auto-run";
 import { isMissingSchemaError } from "@/lib/queue-insights/load";
 
@@ -67,7 +67,7 @@ function computeContentFingerprint(body: DistributeBody, userId: string): string
     // Fila ideal: a lista (na ordem — ela define o rodízio) entra no hash.
     // Só quando veio `video_ids`: campanhas normais continuam com o mesmo hash.
     ...(body.video_ids != null ? { videoIds: body.video_ids, assignment: "rotation" } : {}),
-    ...(body.video_ids == null && !body.burst_mode ? { minViews: body.min_views ?? null } : {}),
+    ...(body.video_ids == null && !body.burst_mode ? { autoQueue: true } : {}),
   };
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }
@@ -117,7 +117,6 @@ interface DistributeBody {
   sync_folder_ids?: string[];     // pastas de contas cujas contas novas devem entrar sozinhas na campanha
   video_processing_mode?: string; // "original" (padrao) | "clean_metadata"
   share_to_feed?: boolean;        // true = Reels + grade | false = somente Reels
-  min_views?: number;             // métrica obrigatória da fila automática (ignorada em burst_mode e video_ids)
   priority_strategy?: string;     // "views" | "least_usage" | "random" (default: "views")
   use_proxy_pool?: boolean;       // true = usar proxy do estoque na publicação (opt-in)
 }
@@ -174,12 +173,6 @@ export async function POST(req: NextRequest) {
   // Fila automática (docs/fila-automatica.md): toda distribuição normal do Postar.
   // Modo Ciclo e fila ideal seguem com começo e fim.
   const isAuto = !isRotation && !burst_mode;
-  const minViews = isAuto ? parseMinViews(body.min_views) : null;
-  if (isAuto && minViews === null)
-    return NextResponse.json(
-      { error: `Informe a métrica obrigatória de views (número inteiro de 1 a ${MAX_MIN_VIEWS.toLocaleString("pt-BR")}).` },
-      { status: 400 },
-    );
   if (isAuto && video_count !== -1 && !(Number.isInteger(video_count) && video_count >= 1))
     return NextResponse.json({ error: "Quantidade de vídeos inválida." }, { status: 400 });
 
@@ -456,7 +449,7 @@ export async function POST(req: NextRequest) {
       user_id: user.id,
       idempotency_key: idempotencyKey,
       status: "preparing",
-      min_views: minViews,
+      min_views: AUTO_QUEUE_MARK,
       starts_at: new Date(startTime).toISOString(),
       account_ids: pickedAccountIds,
       account_folder_ids: accountFolderIds,
@@ -520,7 +513,6 @@ export async function POST(req: NextRequest) {
       auto: true,
       campaign_id: autoId,
       status: "active",
-      min_views: minViews,
       total_posts: created,
       accounts: account_ids.length,
       videos: sequence.length,

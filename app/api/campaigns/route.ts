@@ -4,7 +4,6 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { getAutoCaption, AUTO_CAPTION_TYPES, type AutoCaptionType } from "@/lib/auto-captions";
 import { fetchAllRows } from "@/lib/video-history";
 import { isUserProxyFailure } from "@/lib/publish-retry";
-import { MAX_MIN_VIEWS, parseMinViews } from "@/lib/fila/auto";
 import { dropPendingPosts, runAutoCampaign } from "@/lib/fila/auto-run";
 import { captionRejectionMessage, validateInstagramCaption } from "@/lib/reel-captions";
 
@@ -58,9 +57,8 @@ interface CampaignSummary extends RpcRow {
   is_automation: boolean;
   is_synced: boolean;
   synced_folder_names: string[];
-  /** Fila automática do Postar: sem fim, com a métrica obrigatória. */
+  /** Fila automática do Postar: sem fim. */
   is_auto: boolean;
-  min_views: number | null;
   account_engagement?: AccountEngagement[];
   total_plays?: number;
   total_likes?: number;
@@ -196,7 +194,6 @@ export async function GET(req: NextRequest) {
     is_synced: syncedFolderNames.has(row.campaign_id),
     synced_folder_names: syncedFolderNames.get(row.campaign_id) ?? [],
     is_auto: autoQueues.has(row.campaign_id),
-    min_views: autoQueues.get(row.campaign_id)?.min_views ?? null,
   })).sort((a, b) => {
     if (a.campaign_status !== b.campaign_status) {
       return STATUS_ORDER[a.campaign_status] - STATUS_ORDER[b.campaign_status];
@@ -420,8 +417,6 @@ interface EditCampaignBody {
   auto_caption_type?: string;
   posts_per_day?: number;
   account_stagger_seconds?: number | null;
-  /** Só na fila automática: a métrica obrigatória. */
-  min_views?: number;
 }
 
 const AUTO_CAPTION_TYPE_IDS = new Set(AUTO_CAPTION_TYPES.map(t => t.id as string));
@@ -483,13 +478,6 @@ export async function PATCH(req: NextRequest) {
   // Fila automática: grava a configuração e refaz só o próximo post de cada
   // conta (a fila cria um por vez), sem perder o lugar de cada uma na sequência.
   if (isAutoQueue) {
-    const minViews = parseMinViews(body.min_views);
-    if (minViews === null) {
-      return NextResponse.json(
-        { error: `Informe a métrica obrigatória de views (número inteiro de 1 a ${MAX_MIN_VIEWS.toLocaleString("pt-BR")}).` },
-        { status: 400 },
-      );
-    }
     for (const [i, caption] of (usesPool ? validCaptions : []).entries()) {
       const validation = validateInstagramCaption(caption);
       if (!validation.valid) {
@@ -499,7 +487,6 @@ export async function PATCH(req: NextRequest) {
     const { error: updateErr } = await (admin as any)
       .from("distribute_campaigns")
       .update({
-        min_views: minViews,
         posts_per_day: postsPerDay,
         account_stagger_seconds: staggerSeconds || null,
         ...(usesPool

@@ -1,10 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { Banner, Button, EmptyState, Input, Skeleton, Tabs } from "@/components/ui";
+import { Banner, Button, EmptyState, Skeleton, Tabs } from "@/components/ui";
 import { ListVideo, VideoOff } from "lucide-react";
 import { fmtInt } from "@/components/dashboard/queue-insights/format";
-import { parseMinViews } from "@/lib/fila/auto";
 import type { AutoQueueResponse, AutoVideo, FilaVideo } from "@/lib/fila/types";
 import { FilaVideoRow } from "./FilaVideoRow";
 
@@ -16,7 +15,13 @@ async function readQueue(res: Response, fallback: string): Promise<AutoQueueResp
   return body;
 }
 
-const inQueue = (v: AutoVideo) => v.state === "evaluating" || v.state === "approved";
+const inQueue = (v: AutoVideo) => v.state === "active";
+
+/** Menor média primeiro (o candidato a sair); vídeo ainda sem média no fim. */
+function byAvg(a: AutoVideo, b: AutoVideo): number {
+  if (a.avgViews === null || b.avgViews === null) return Number(a.avgViews === null) - Number(b.avgViews === null);
+  return a.avgViews - b.avgViews;
+}
 
 function when(iso: string): string {
   return new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -30,18 +35,16 @@ function intervalLabel(minutes: number): string {
 
 const posts = (n: number) => (n === 1 ? "1 post" : `${fmtInt(n)} posts`);
 
-function videoNote(v: AutoVideo, q: AutoQueueResponse): string {
+function videoNote(v: AutoVideo, matureHours: number): string {
+  const since = v.since ? ` · ${when(v.since)}` : "";
   switch (v.state) {
-    case "evaluating":
-      if (!v.testedPosts) return "Em teste: ainda não postou";
-      // Cada postagem é medida matureHours depois de publicada.
-      return `Em teste: ${fmtInt(Math.min(v.testedPosts, q.testPosts))} de ${q.testPosts} postagens · ${fmtInt(v.countedPosts)} com views medidas`;
-    case "approved":
-      return `Aprovado · média de ${posts(v.countedPosts)}`;
-    case "cut":
-      return `Abaixo de ${fmtInt(q.minViews)} · média de ${posts(v.countedPosts)}${v.since ? ` · saiu ${when(v.since)}` : ""}`;
+    case "active":
+      if (!v.posts) return "Ainda não postou";
+      return v.countedPosts ? `Média de ${posts(v.countedPosts)}` : `Média aparece ${matureHours}h depois do post`;
     case "off":
-      return `Desligado por você${v.since ? ` · ${when(v.since)}` : ""}`;
+      return `Desligado por você${since}`;
+    case "cut":
+      return `Saiu pela métrica antiga${since}`;
     case "blocked":
       return v.publicUrl ? "A legenda passa do limite do Instagram" : "Vídeo sem arquivo";
   }
@@ -55,21 +58,19 @@ function toRow(v: AutoVideo): FilaVideo {
     createdAt: null,
     posts: v.posts,
     views: v.views,
-    // Para baixo: 49,6 com métrica 50 não pode aparecer como 50 num descartado.
-    avgViews: v.avgViews === null ? null : Math.floor(v.avgViews),
+    avgViews: v.avgViews,
     pausedAt: inQueue(v) ? null : (v.since ?? "blocked"),
   };
 }
 
-/** Uma fila automática do Postar: a métrica obrigatória e os vídeos ativos e desativados. */
+/** Uma fila automática do Postar: os vídeos ativos e os desativados, com o liga/desliga de cada um. */
 export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPreview: (video: FilaVideo) => void }) {
   const [queue, setQueue] = React.useState<AutoQueueResponse | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<"active" | "off">("active");
-  /** "metric" ou o id do vídeo sendo salvo. */
+  /** Id do vídeo sendo salvo. */
   const [saving, setSaving] = React.useState<string | null>(null);
-  const [metric, setMetric] = React.useState<string | null>(null);
   // Resposta de leitura pedida antes de uma gravação não volta a tela no tempo.
   const versionRef = React.useRef(0);
 
@@ -92,22 +93,20 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
     return () => clearInterval(t);
   }, [load]);
 
-  const save = async (key: string, body: object): Promise<boolean> => {
-    if (saving) return false;
+  const toggle = async (v: AutoVideo) => {
+    if (saving) return;
     versionRef.current++;
-    setSaving(key);
+    setSaving(v.id);
     setSaveError(null);
     try {
       const res = await fetch(url, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ video_id: v.id, active: !inQueue(v) }),
       });
       setQueue(await readQueue(res, "Não foi possível salvar. Tente de novo."));
-      return true;
     } catch (e) {
       setSaveError((e as Error).message);
-      return false;
     } finally {
       setSaving(null);
     }
@@ -128,13 +127,10 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
     );
   }
 
-  const active = queue.videos.filter(inQueue);
-  const approved = active.filter((v) => v.state === "approved").length;
-  const off = queue.videos.filter((v) => !inQueue(v));
+  const active = queue.videos.filter(inQueue).sort(byAvg);
+  // Desativados: maior média primeiro, o candidato a voltar.
+  const off = queue.videos.filter((v) => !inQueue(v)).sort((a, b) => (b.avgViews ?? -1) - (a.avgViews ?? -1));
   const shown = tab === "active" ? active : off;
-  const typed = metric ?? String(queue.minViews);
-  const parsed = parseMinViews(typed);
-  const changed = parsed !== queue.minViews;
 
   return (
     <div className="flex flex-col gap-5">
@@ -144,28 +140,7 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
         </Banner>
       )}
 
-      <div className="glass-card flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between">
-        <form
-          className="flex items-end gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (parsed !== null && changed && (await save("metric", { min_views: parsed }))) setMetric(null);
-          }}
-        >
-          <Input
-            label="Métrica obrigatória (média de views)"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            step={1}
-            value={typed}
-            onChange={(e) => setMetric(e.target.value)}
-            className="h-10"
-          />
-          <Button type="submit" variant="secondary" disabled={parsed === null || !changed || !!saving}>
-            {saving === "metric" ? "Salvando" : "Salvar"}
-          </Button>
-        </form>
+      <div className="glass-card p-4">
         <dl className="grid grid-cols-3 gap-x-6 gap-y-1 text-sm">
           <Fact label="Contas" value={fmtInt(queue.accountCount)} />
           <Fact label="Intervalo" value={intervalLabel(queue.intervalMinutes)} />
@@ -190,8 +165,7 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
 
       {tab === "active" && active.length > 0 && (
         <p className="text-sm text-ink-2">
-          {approved === 1 ? "1 aprovado" : `${fmtInt(approved)} aprovados`} e {fmtInt(active.length - approved)} em teste.
-          Cada vídeo é julgado com {queue.testPosts} postagens, {queue.matureHours}h depois de cada uma.
+          Da menor média para a maior. Para tirar um vídeo da fila, desligue ele aqui.
         </p>
       )}
 
@@ -200,13 +174,13 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
           <EmptyState
             icon={<VideoOff size={18} />}
             title="Nenhum vídeo ativo"
-            description="A fila está sem publicar. Diminua a métrica, religue um vídeo ou adicione vídeos novos na pasta."
+            description="A fila está sem publicar. Religue um vídeo em Desativados ou adicione vídeos novos na pasta."
           />
         ) : (
           <EmptyState
             icon={<ListVideo size={18} />}
             title="Nenhum vídeo desativado"
-            description={`Vídeo com média abaixo de ${fmtInt(queue.minViews)} views sai da fila sozinho e aparece aqui.`}
+            description="O vídeo que você desligar em Ativos aparece aqui."
           />
         )
       ) : (
@@ -215,12 +189,11 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
             <FilaVideoRow
               key={v.id}
               video={toRow(v)}
-              position={v.position ?? undefined}
-              note={videoNote(v, queue)}
-              offLabel={v.state === "cut" ? "Descartado" : "Desligado"}
+              note={videoNote(v, queue.matureHours)}
+              offLabel="Desligado"
               busy={saving === v.id}
               disabled={!!saving || v.state === "blocked"}
-              onToggle={() => void save(v.id, { video_id: v.id, active: !inQueue(v) })}
+              onToggle={() => void toggle(v)}
               onPreview={onPreview}
             />
           ))}

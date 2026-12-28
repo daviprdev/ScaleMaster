@@ -20,7 +20,7 @@ const STATUS_MESSAGES: Record<string, string> = {
 
 // Pausa/retoma uma campanha da aba Postar. Pausar congela só a fila desta
 // campanha: distribute_campaigns.status = 'paused' tira os posts dela da busca
-// do cron publish-scheduled e impede o fila-automatica de descartar vídeo e
+// do cron publish-scheduled e impede o fila-automatica de
 // matricular conta nova; os posts continuam 'pending', então contadores, histórico de
 // vídeos e edição seguem funcionando. Retomar desloca os horários pendentes
 // pelo tempo em pausa (RPC resume_distribute_campaign, atômica).

@@ -1,11 +1,12 @@
 -- Fila automática do Postar (2026-12-25) — regras em docs/fila-automatica.md.
 --
--- A campanha do Postar deixa de ter fim: cada vídeo é testado em 20 contas e, se
--- a média de views fica abaixo de distribute_campaigns.min_views (a métrica
--- obrigatória), sai. As contas seguem alternando entre os aprovados.
+-- A campanha do Postar deixa de ter fim: as contas alternam entre os vídeos
+-- ativos da fila, e o dono desliga os ruins na aba Fila. Até 28/12/2026 a média
+-- de views (métrica obrigatória) tirava vídeos sozinha; o que era só dela no
+-- banco (cut_*, count_from, test_*) ficou, sem uso no código.
 --
--- 1. distribute_campaigns.min_views: a métrica. Preenchida = fila automática;
---    nula = campanha comum (Modo Ciclo e fila ideal).
+-- 1. distribute_campaigns.min_views: preenchida = fila automática (o valor
+--    não é usado); nula = campanha comum (Modo Ciclo e fila ideal).
 -- 2. fila_videos: a sequência da fila, com o estado de cada vídeo nela.
 -- 3. fila_auto_videos / fila_auto_contas / fila_auto_usos /
 --    fila_medias_da_pasta: agregados que o motor, o Postar e a aba Fila
@@ -30,7 +31,7 @@ begin
 end $$;
 
 comment on column public.distribute_campaigns.min_views is
-  'Métrica obrigatória: média mínima de views por vídeo. Preenchida = fila automática (sem fim).';
+  'Preenchida = fila automática (sem fim). O valor não é usado desde 28/12/2026 (era a métrica obrigatória).';
 comment on column public.distribute_campaigns.account_ids is
   'Fila automática: contas escolhidas uma a uma (as de pasta vêm de account_folder_ids).';
 comment on column public.distribute_campaigns.enrolled_account_ids is
@@ -45,11 +46,11 @@ create table if not exists public.fila_videos (
   position    integer     not null,
   -- Desligado à mão na aba Fila (só nesta fila).
   paused_at   timestamptz,
-  -- Descartado pela métrica, com os números do momento.
+  -- Tirado pela métrica antiga, com os números do momento: fora até ser religado.
   cut_at      timestamptz,
   cut_avg     numeric,
   cut_posts   integer,
-  -- Religado à mão depois do corte: só contam posts publicados a partir daqui.
+  -- Sem uso desde 28/12/2026 (religar recomeçava o teste da métrica).
   count_from  timestamptz,
   added_at    timestamptz not null default now(),
   primary key (campaign_id, video_id)

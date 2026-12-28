@@ -2,10 +2,10 @@
  * Fila automática do Postar — motor (banco). Regras em ./auto e
  * docs/fila-automatica.md.
  *
- * Uma rodada de uma fila: põe os vídeos novos da pasta em teste, no fim da
- * sequência, descarta (ou devolve) vídeos pela métrica, tira da frente os posts agendados
- * de vídeo fora da fila e cria o próximo post de cada conta sem nada em voo —
- * inclusive das contas novas da pasta de contas.
+ * Uma rodada de uma fila: põe os vídeos novos da pasta no fim da sequência, tira
+ * da frente os posts agendados de vídeo fora da fila e cria o próximo post de
+ * cada conta sem nada em voo — inclusive das contas novas da pasta de contas.
+ * Não tira vídeo da fila: isso é só do dono, na aba Fila.
  *
  * Chamado pelo cron /api/cron/fila-automatica e, na hora, por quem muda a fila
  * (criar, editar, retomar, ligar/desligar vídeo). syncing_at é a trava: duas
@@ -19,13 +19,8 @@ import { normalizeProcessingMode } from "@/lib/video-processing";
 import { fetchAllRows } from "@/lib/video-history";
 import { findAccountsBusyElsewhere } from "./load";
 import {
-  H,
   MATURE_HOURS,
-  TEST_POSTS,
-  UNREAD_HOURS,
   autoStaggerMs,
-  isCut,
-  judgeVideo,
   planNextPosts,
   queueIntervalMs,
   type PlanVideo,
@@ -42,7 +37,8 @@ export interface AutoCampaign {
   id: string;
   user_id: string;
   status: string | null;
-  min_views: number;
+  /** Preenchida = fila automática (AUTO_QUEUE_MARK em ./auto). */
+  min_views: number | null;
   account_ids: string[] | null;
   enrolled_account_ids: string[] | null;
   account_folder_ids: string[] | null;
@@ -65,17 +61,14 @@ export interface AutoCampaign {
 export interface AutoVideoRow {
   video_id: string;
   position: number;
+  /** Desligado à mão na aba Fila. */
   paused_at: string | null;
+  /** Tirado pela métrica obrigatória, que existiu até 28/12/2026: segue fora até ser religado. */
   cut_at: string | null;
-  cut_avg: number | string | null;
-  cut_posts: number | null;
-  count_from: string | null;
   posts: number | string;
   views: number | string;
   mature_posts: number | string;
   mature_views: number | string;
-  test_posts: number | string;
-  test_accounts: number | string;
 }
 
 interface AccountClockRow {
@@ -101,8 +94,6 @@ interface FolderVideo {
 
 export interface AutoRunResult {
   created: number;
-  cut: number;
-  returned: number;
   newAccounts: number;
   newVideos: number;
   /** true = outra rodada desta fila estava em andamento. */
@@ -120,16 +111,19 @@ function must<T>(res: { data: T | null; error: { message: string } | null }, wha
   return (res.data ?? []) as T;
 }
 
+/** Todas as postagens medidas entram na média. */
+const ALL_POSTS = 1_000_000;
+
 /** Sequência da fila com os números de cada vídeo (paginado: a pasta pode passar de 1000). */
 export function loadAutoVideos(admin: SupabaseClient, campaignId: string): Promise<AutoVideoRow[]> {
-  const unreadSince = new Date(Date.now() - UNREAD_HOURS * H).toISOString();
   return fetchAllRows<AutoVideoRow>((from, to) =>
     admin
       .rpc("fila_auto_videos", {
         p_campaign_id: campaignId,
         p_mature_hours: MATURE_HOURS,
-        p_window: TEST_POSTS,
-        p_unread_since: unreadSince,
+        p_window: ALL_POSTS,
+        // Só alimenta test_posts/test_accounts, sem uso desde 28/12/2026.
+        p_unread_since: new Date().toISOString(),
       })
       .order("position", { ascending: true })
       .order("video_id", { ascending: true })
@@ -184,7 +178,7 @@ export async function runAutoCampaign(
   campaignId: string,
   opts: { /** Criação: as contas escolhidas entram mesmo se já postam por outra fila. */ creating?: boolean } = {},
 ): Promise<AutoRunResult> {
-  const result: AutoRunResult = { created: 0, cut: 0, returned: 0, newAccounts: 0, newVideos: 0, busy: false };
+  const result: AutoRunResult = { created: 0, newAccounts: 0, newVideos: 0, busy: false };
   const now = Date.now();
 
   const { data: claimed, error: claimErr } = await admin
@@ -214,8 +208,6 @@ async function run(
   creating: boolean,
   result: AutoRunResult,
 ): Promise<void> {
-  const nowIso = new Date(now).toISOString();
-
   const [folderVideos, initialRows, members] = await Promise.all([
     fetchAllRows<FolderVideo>((from, to) =>
       admin
@@ -283,41 +275,12 @@ async function run(
   const freshIds = new Set(fresh.map((a) => a.id));
   const accounts = healthy.filter((a) => freshIds.has(a.id) || (enrolled.has(a.id) && a.is_active === true));
 
-  // ── Métrica: descarta e devolve vídeos ──
+  // ── Vídeos ativos ──
   const active = new Map<string, PlanVideo>();
   for (const r of rows) {
-    const judgement = judgeVideo(
-      { maturePosts: Number(r.mature_posts), matureViews: Number(r.mature_views) },
-      campaign.min_views,
-      accounts.length,
-    );
-    const cut = isCut(judgement, !!r.cut_at);
-    if (cut !== !!r.cut_at) {
-      const { error } = await admin
-        .from("fila_videos")
-        .update(
-          cut
-            ? { cut_at: nowIso, cut_avg: judgement.avg, cut_posts: Number(r.mature_posts) }
-            : { cut_at: null, cut_avg: null, cut_posts: null },
-        )
-        .eq("campaign_id", campaign.id)
-        .eq("video_id", r.video_id);
-      if (error) throw new Error(`descarte de vídeo: ${error.message}`);
-      if (cut) result.cut++;
-      else result.returned++;
-    }
     const video = videoById.get(r.video_id);
-    if (!cut && !r.paused_at && video?.public_url && !video.queue_paused_at && captionFor(campaign, video) !== null) {
-      active.set(r.video_id, {
-        id: r.video_id,
-        position: r.position,
-        approved: judgement.verdict === "keep",
-        avg: judgement.avg,
-        tested: Number(r.test_posts),
-        testedAccounts: Number(r.test_accounts),
-        countFrom: r.count_from ? Date.parse(r.count_from) : null,
-      });
-    }
+    if (r.paused_at || r.cut_at || !video?.public_url || video.queue_paused_at || captionFor(campaign, video) === null) continue;
+    active.set(r.video_id, { id: r.video_id, position: r.position });
   }
 
   // ── Posts agendados de vídeo ou conta fora da fila saem da frente ──
@@ -419,7 +382,7 @@ async function run(
 
 /**
  * Legenda do post pela configuração da fila (original, do pool, automática ou
- * nenhuma). null = passa do limite da Meta: o vídeo fica de fora, sem corte.
+ * nenhuma). null = passa do limite da Meta: o vídeo fica de fora.
  */
 export function captionFor(
   campaign: Pick<

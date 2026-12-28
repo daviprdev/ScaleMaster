@@ -82,8 +82,8 @@ export async function GET(req: NextRequest) {
       auto_caption_type: s.auto_caption_type ?? "curiosidades-gerais",
       posts_per_day: s.posts_per_day,
       account_stagger_seconds: s.account_stagger_seconds,
-      // Fila automática: a métrica obrigatória e a fonte da legenda.
-      min_views: s.min_views ?? null,
+      // Fila automática (sem fim) e a fonte da legenda dela.
+      is_auto: s.min_views != null,
       caption_source: s.caption_mode ?? "custom",
       source: "synced_config",
     });

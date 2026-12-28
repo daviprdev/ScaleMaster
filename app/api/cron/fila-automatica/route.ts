@@ -1,7 +1,7 @@
 /**
  * /api/cron/fila-automatica — a cada 2 min, roda cada fila automática ativa do
- * Postar (lib/fila/auto-run): descarta vídeos abaixo da métrica obrigatória, põe
- * na fila as contas novas da pasta e agenda o próximo post de cada conta.
+ * Postar (lib/fila/auto-run): põe na fila os vídeos e as contas novas das pastas e
+ * agenda o próximo post de cada conta.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -30,15 +30,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  const total = { queues: 0, created: 0, cut: 0, returned: 0, new_accounts: 0, new_videos: 0, failed: 0 };
+  const total = { queues: 0, created: 0, new_accounts: 0, new_videos: 0, failed: 0 };
   for (const { id } of (data ?? []) as { id: string }[]) {
     // Uma fila com erro não para as outras.
     try {
       const r = await runAutoCampaign(admin, id);
       total.queues++;
       total.created += r.created;
-      total.cut += r.cut;
-      total.returned += r.returned;
       total.new_accounts += r.newAccounts;
       total.new_videos += r.newVideos;
     } catch (e) {

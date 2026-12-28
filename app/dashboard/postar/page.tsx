@@ -8,11 +8,10 @@ import {
   Loader2, AlertCircle, CheckCircle2, Plus, Trash2, Clock,
   Shuffle, Zap, List, Library, Save, BookMarked, BarChart2,
   RefreshCw, ChevronDown, Sparkles, Pencil, LayoutGrid,
-  Pause, Play, Repeat, Eye,
+  Pause, Play, Repeat,
 } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { MATURE_HOURS, MAX_MIN_VIEWS, TEST_POSTS, parseMinViews, testPosts } from "@/lib/fila/auto";
 import { toDatetimeLocalValue } from "@/lib/datetime-local";
 import { createClient } from "@/lib/supabase/client";
 import { takeHandoff, type IdealQueueHandoff } from "@/lib/queue-insights/handoff";
@@ -103,9 +102,8 @@ interface Campaign {
   is_automation?: boolean;
   is_synced?: boolean;
   synced_folder_names?: string[];
-  /** Fila automática: sem fim, com a métrica obrigatória. */
+  /** Fila automática: sem fim. */
   is_auto?: boolean;
-  min_views?: number | null;
   account_engagement?: AccountEngagement[];
   total_plays?: number;
   total_likes?: number;
@@ -200,7 +198,7 @@ function DistributePreview({
   startDatetime,
   captionCount,
   rotation = false,
-  minViews,
+  auto = false,
 }: {
   videosPerAccount: number;
   totalAccounts: number;
@@ -209,10 +207,9 @@ function DistributePreview({
   captionCount: number;
   /** Modo fila ideal: rodízio fixo em vez de ordem aleatória. */
   rotation?: boolean;
-  /** Fila automática (sem fim): a métrica obrigatória, null enquanto não preenchida. */
-  minViews?: number | null;
+  /** Fila automática (sem fim). */
+  auto?: boolean;
 }) {
-  const auto = minViews !== undefined;
   const intervalMinutes = Math.floor((24 * 60) / Math.max(1, postsPerDay));
   const days = videosPerAccount > 0 ? Math.ceil(videosPerAccount / Math.max(1, postsPerDay)) : 0;
   const totalPosts = videosPerAccount * Math.max(1, totalAccounts);
@@ -259,10 +256,7 @@ function DistributePreview({
               { label: auto ? "Vídeos na fila" : "Vídeos/conta", value: videosPerAccount, color: "text-link" },
               { label: "Contas", value: totalAccounts, color: "text-accent" },
               ...(auto
-                ? [
-                    { label: "Métrica", value: minViews === null ? "—" : minViews.toLocaleString("pt-BR"), color: "text-ink" },
-                    { label: "Duração", value: "Sem fim", color: "text-ink" },
-                  ]
+                ? [{ label: "Duração", value: "Sem fim", color: "text-ink" }]
                 : [
                     { label: "Total de posts", value: totalPosts, color: "text-ink" },
                     { label: "Duração", value: `${days}d`, color: "text-ink" },
@@ -298,7 +292,7 @@ function DistributePreview({
               {rotation
                 ? "Rodízio: cada conta começa num vídeo diferente e não repete vídeo no ciclo"
                 : auto
-                ? "A sequência recomeça sozinha, só com os vídeos que mantiveram a média"
+                ? "A fila não acaba: cada conta passa por todos os vídeos ativos e recomeça"
                 : "Cada conta recebe os vídeos em ordem aleatória única"}
             </p>
           </div>
@@ -685,7 +679,6 @@ function EditCampaignModal({
   const [captionsText, setCaptionsText] = useState("");
   const [postsPerDay, setPostsPerDay] = useState(4);
   const [staggerSeconds, setStaggerSeconds] = useState<number | null>(null);
-  const [minViews, setMinViews] = useState("");
   // Fila automática com a legenda original (ou nenhuma) não usa a lista de legendas.
   const [usesPool, setUsesPool] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -703,7 +696,7 @@ function EditCampaignModal({
         captions?: string[];
         posts_per_day?: number;
         account_stagger_seconds?: number | null;
-        min_views?: number | null;
+        is_auto?: boolean;
         caption_source?: string;
         error?: string;
       }) => {
@@ -713,8 +706,7 @@ function EditCampaignModal({
         setCaptionsText((d.captions ?? []).join("\n"));
         setPostsPerDay(d.posts_per_day ?? 4);
         setStaggerSeconds(d.account_stagger_seconds ?? null);
-        setMinViews(d.min_views != null ? String(d.min_views) : "");
-        setUsesPool(d.min_views == null || (d.caption_source ?? "custom") === "custom");
+        setUsesPool(!d.is_auto || (d.caption_source ?? "custom") === "custom");
       })
       .catch(() => { if (!cancelled) setError("Não foi possível carregar a configuração atual."); })
       .finally(() => { if (!cancelled) setLoadingInfo(false); });
@@ -731,10 +723,6 @@ function EditCampaignModal({
   const handleSave = async () => {
     setError(null);
     const captions = captionsText.split("\n").map(c => c.trim()).filter(Boolean);
-    if (campaign.is_auto && parseMinViews(minViews) === null) {
-      setError(`Informe a métrica obrigatória: um número inteiro de 1 a ${MAX_MIN_VIEWS.toLocaleString("pt-BR")}.`);
-      return;
-    }
     if (captionMode === "manual" && captions.length === 0 && !campaign.is_auto) {
       setError("Informe ao menos uma legenda.");
       return;
@@ -755,7 +743,6 @@ function EditCampaignModal({
           auto_caption_type: captionMode === "auto" ? AUTO_CAPTION_TYPE_VALUE : undefined,
           posts_per_day: postsPerDay,
           account_stagger_seconds: staggerSeconds,
-          ...(campaign.is_auto ? { min_views: Number(minViews) } : {}),
         }),
       });
       const d = await res.json() as { error?: string };
@@ -811,10 +798,6 @@ function EditCampaignModal({
                     <span className="text-ink-2 font-medium">{campaign.pending} posts pendentes</span> desta campanha —
                     posts já publicados não mudam. Os horários são recalculados a partir de agora com a nova cadência.
                   </p>
-                )}
-
-                {campaign.is_auto && (
-                  <MinViewsField value={minViews} onChange={setMinViews} />
                 )}
 
                 {/* Cadência */}
@@ -952,55 +935,6 @@ function EditCampaignModal({
         </motion.div>
       )}
     </AnimatePresence>
-  );
-}
-
-// ── Métrica obrigatória ────────────────────────────────────────────────────
-
-const MIN_VIEWS_PRESETS = [500, 1_000, 2_000, 5_000];
-
-/** Média mínima de views por vídeo da fila automática. */
-function MinViewsField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const parsed = parseMinViews(value);
-  return (
-    <div>
-      <label htmlFor="min-views" className="block text-xs text-ink-3 mb-3 font-medium uppercase tracking-wider">
-        Métrica obrigatória de views
-      </label>
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          id="min-views"
-          type="number"
-          inputMode="numeric"
-          min={1}
-          step={1}
-          required
-          value={value}
-          onChange={e => onChange(e.target.value)}
-          placeholder="Ex.: 500"
-          className="w-32 px-3 py-2 rounded-xl bg-surface-raised border border-line-control text-ink text-sm focus:outline-none focus:border-primary/40 focus:ring-1 focus:ring-primary/20 transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-        />
-        {MIN_VIEWS_PRESETS.map(n => (
-          <button
-            key={n}
-            type="button"
-            onClick={() => onChange(String(n))}
-            className={cn(
-              "px-3.5 py-2 rounded-xl text-sm font-bold border transition-all",
-              parsed === n
-                ? "bg-info-soft text-link border-primary-2/30"
-                : "bg-surface-raised text-ink-3 border-line hover:border-line-control hover:text-ink-2"
-            )}
-          >
-            {n >= 1_000 ? `${n / 1_000}k` : n}
-          </button>
-        ))}
-      </div>
-      <p className="mt-2 text-[11px] text-ink-3 leading-relaxed">
-        Vídeo com média de views abaixo disso, entre as contas que postaram, sai da fila sozinho. Igual ou acima, continua.
-        Só decide depois de {TEST_POSTS} postagens em contas diferentes (ou uma em cada, se a fila tiver menos), {MATURE_HOURS}h depois de cada uma.
-      </p>
-    </div>
   );
 }
 
@@ -1219,15 +1153,6 @@ function CampaignsList({ accounts, onCreateNew }: { accounts: Account[]; onCreat
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  {campaign.is_auto && campaign.min_views != null && (
-                    <span
-                      title="Métrica obrigatória: vídeo com média abaixo disso sai da fila"
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-semibold border whitespace-nowrap bg-surface-raised text-ink-2 border-line"
-                    >
-                      <Eye size={9} />
-                      mín. {campaign.min_views.toLocaleString("pt-BR")}
-                    </span>
-                  )}
                   {campaign.is_synced && (
                     <span
                       title={`Contas novas em ${(campaign.synced_folder_names ?? []).join(", ")} entram automaticamente`}
@@ -1703,8 +1628,6 @@ export default function PostarPage() {
 
   // Distribution
   const [videoCount, setVideoCount] = useState<number>(-1);      // -1 = todos
-  // Métrica obrigatória da fila automática, como digitada.
-  const [minViewsText, setMinViewsText] = useState("");
   const [postsPerDay, setPostsPerDay] = useState<number>(2);
   const [startDatetime, setStartDatetime] = useState("");
   const [accountStaggerSeconds, setAccountStaggerSeconds] = useState<number | null>(null);
@@ -1739,7 +1662,7 @@ export default function PostarPage() {
   const [success, setSuccess] = useState<{
     total_posts: number; videos_per_account: number; days: number;
     accounts: number; first_slot: string; last_slot: string;
-    auto: boolean; min_views: number;
+    auto: boolean;
   } | null>(null);
 
   // Calculado só no navegador (no SSR o container está em UTC); atualizado ao focar o input.
@@ -1856,7 +1779,6 @@ export default function PostarPage() {
 
   // Toda distribuição normal é uma fila automática; Modo Ciclo e fila ideal, não.
   const isAuto = !idealVideos && !burstMode;
-  const minViews = parseMinViews(minViewsText);
 
   const postsPerDayOptions = extraPostsPerDay != null && !POSTS_PER_DAY_OPTIONS.includes(extraPostsPerDay)
     ? [...POSTS_PER_DAY_OPTIONS, extraPostsPerDay].sort((a, b) => a - b)
@@ -1927,7 +1849,6 @@ export default function PostarPage() {
       if (!selectedFolderId) { setSubmitError("Selecione uma pasta de mídia."); return; }
       if (folderVideoCount === 0) { setSubmitError("A pasta selecionada está vazia."); return; }
     }
-    if (isAuto && minViews === null) { setSubmitError(`Informe a métrica obrigatória de views: um número inteiro de 1 a ${MAX_MIN_VIEWS.toLocaleString("pt-BR")}.`); return; }
     if (!burstMode && !startDatetime) { setSubmitError("Defina a data e hora de início."); return; }
 
     setSubmitError(null);
@@ -1952,7 +1873,6 @@ export default function PostarPage() {
           account_stagger_seconds: accountStaggerSeconds,
           burst_mode: burstMode,
           sync_folder_ids: isAuto ? fullySelectedFolders.map(g => g.id) : [],
-          ...(isAuto ? { min_views: minViews } : {}),
           share_to_feed: shareToFeed,
           caption_mode: captionMode,
           caption_strip_hashtags: stripHashtags,
@@ -1966,7 +1886,7 @@ export default function PostarPage() {
         success?: boolean; error?: string;
         total_posts?: number; videos_per_account?: number;
         days?: number; accounts?: number; first_slot?: string; last_slot?: string;
-        auto?: boolean; min_views?: number;
+        auto?: boolean;
       };
 
       if (!res.ok || data.error) {
@@ -1979,7 +1899,6 @@ export default function PostarPage() {
       setFolderVideoCount(0);
       setStartDatetime("");
       setVideoCount(-1);
-      setMinViewsText("");
       setPostsPerDay(2);
       setCaptions(["", ""]);
       setAccountStaggerSeconds(null);
@@ -1996,7 +1915,6 @@ export default function PostarPage() {
         first_slot: data.first_slot ?? "",
         last_slot: data.last_slot ?? "",
         auto: data.auto === true,
-        min_views: data.min_views ?? 0,
       });
       setActiveTab("campaigns");
     } catch {
@@ -2014,7 +1932,6 @@ export default function PostarPage() {
     setFolderVideoCount(0);
     setStartDatetime("");
     setVideoCount(-1);
-    setMinViewsText("");
     setPostsPerDay(2);
     setCaptions(["", ""]);
     setAccountStaggerSeconds(null);
@@ -2036,7 +1953,7 @@ export default function PostarPage() {
       <PageHeader
         eyebrow="Postar"
         title="Distribuição de Conteúdo"
-        description="Escolha as contas, a pasta de vídeos e a métrica de views. A fila roda e se renova sozinha."
+        description="Escolha as contas e a pasta de vídeos. A fila posta sem parar, e contas novas da pasta entram sozinhas."
       />
 
       {/* Tabs */}
@@ -2064,8 +1981,7 @@ export default function PostarPage() {
               {success.auto ? (
                 <>
                   Fila criada com <span className="font-semibold">{success.videos_per_account} vídeo{success.videos_per_account !== 1 ? "s" : ""}</span> em{" "}
-                  <span className="font-semibold">{success.accounts} conta{success.accounts !== 1 ? "s" : ""}</span>, métrica de{" "}
-                  <span className="font-semibold">{success.min_views.toLocaleString("pt-BR")} views</span>. Primeiro post: {formatDatetime(success.first_slot)}
+                  <span className="font-semibold">{success.accounts} conta{success.accounts !== 1 ? "s" : ""}</span>. Primeiro post: {formatDatetime(success.first_slot)}
                 </>
               ) : (
               <>
@@ -2467,12 +2383,6 @@ export default function PostarPage() {
               </div>
               )}
 
-              {isAuto && (
-                <div className="mb-5">
-                  <MinViewsField value={minViewsText} onChange={setMinViewsText} />
-                </div>
-              )}
-
               {/* Ordem de distribuição — vale no modo normal e no Modo Ciclo; a fila ideal usa rodízio fixo */}
               {!idealVideos && (
                 <div className="mb-5">
@@ -2637,10 +2547,8 @@ export default function PostarPage() {
                         <p className="text-xs text-ink-2 leading-relaxed">
                           <span className="text-accent font-semibold">{selectedAccountIds.length}</span> conta{selectedAccountIds.length !== 1 ? "s" : ""} postando{" "}
                           <span className="text-accent font-semibold">{postsPerDay}</span>x por dia, cada uma com um vídeo diferente no mesmo horário.
-                          {" "}Cada um dos <span className="text-accent font-semibold">{videosPerAccount}</span> vídeos é testado com{" "}
-                          <span className="text-ink font-semibold">{testPosts(selectedAccountIds.length)} postagens</span>.
-                          {" "}Depois as contas alternam só entre os aprovados
-                          {minViews !== null && <>, com média de <span className="text-ink font-semibold">{minViews.toLocaleString("pt-BR")} views</span> ou mais</>}.
+                          {" "}Cada conta passa pelos <span className="text-accent font-semibold">{videosPerAccount}</span> vídeos e recomeça, sem fim.
+                          {" "}Para tirar um vídeo ruim, desligue na aba Fila.
                         </p>
                       ) : (
                         <p className="text-xs text-ink-2 leading-relaxed">
@@ -2789,7 +2697,7 @@ export default function PostarPage() {
               startDatetime={startDatetime}
               captionCount={validCaptions.length}
               rotation={!!idealVideos}
-              minViews={isAuto ? minViews : undefined}
+              auto={isAuto}
             />
 
             <div className="mt-4 glass-card rounded-2xl p-4 space-y-2.5">
@@ -2798,7 +2706,7 @@ export default function PostarPage() {
                 idealVideos
                   ? { icon: Repeat, text: "Rodízio da fila ideal: cada conta começa num vídeo diferente" }
                   : isAuto
-                  ? { icon: Repeat, text: "A fila não acaba: recomeça a sequência só com os vídeos que mantiveram a média" }
+                  ? { icon: Repeat, text: "A fila não acaba: cada conta passa por todos os vídeos ativos e recomeça" }
                   : { icon: Shuffle, text: "Cada conta recebe os vídeos em uma ordem aleatória diferente" },
                 { icon: CalendarDays, text: "Posts distribuídos uniformemente ao longo do dia" },
                 { icon: Clock, text: accountStaggerSeconds ? `${accountStaggerSeconds}s de stagger entre contas` : "Stagger automático entre contas — sem burst simultâneo" },

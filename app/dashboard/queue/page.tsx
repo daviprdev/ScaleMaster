@@ -220,7 +220,7 @@ function ForceRunPanel({ result }: { result: ForceRunResult }) {
   };
 
   const fila = result.fila_automatica as {
-    queues?: number; created?: number; cut?: number; new_accounts?: number; error?: string;
+    queues?: number; created?: number; new_accounts?: number; new_videos?: number; error?: string;
   };
 
   return (
@@ -255,7 +255,7 @@ function ForceRunPanel({ result }: { result: ForceRunResult }) {
           <div className="grid grid-cols-2 gap-x-4 gap-y-1">
             <span className="text-ink-3">Filas</span><span className="text-link font-bold">{fila.queues ?? 0}</span>
             <span className="text-ink-3">Posts agendados</span><span className="text-success font-bold">{fila.created ?? 0}</span>
-            <span className="text-ink-3">Vídeos descartados</span><span className="text-warning font-bold">{fila.cut ?? 0}</span>
+            <span className="text-ink-3">Vídeos novos</span><span className="text-ink-2">{fila.new_videos ?? 0}</span>
             <span className="text-ink-3">Contas novas</span><span className="text-ink-2">{fila.new_accounts ?? 0}</span>
           </div>
         )}

@@ -195,6 +195,7 @@ O worker RPA Python (`/opt/worker-rpa`) foi desativado durante a migração. Onb
 
 ## Histórico
 
+- **2026-12-28:** métrica obrigatória removida da fila automática: vídeo só sai quando o dono desliga na aba Fila. Seguem a fila sem fim e a entrada automática de vídeos e contas novas da pasta. `min_views` continua marcando a fila automática, sem o valor ser usado. Sem SQL novo.
 - **2026-12-27:** Inspirações com troca automática de fonte: sem saldo na HikerAPI, a busca segue pela Apify (`apify/instagram-reel-scraper`, perfil inteiro, US$ 2,60 por 1.000 reels no plano grátis, teto = crédito restante do mês). Perfil restrito (18+) só abre na HikerAPI, porque a Apify acessa sem login. ScrapeCreators removida (não abre 18+, não traz fixados nem legenda). A fonte atual fica em `fallback_run_ids`, sem migration. "Salvar todos" não renova mais link vencido.
 - **2026-12-25:** aba Loop removida (páginas, rotas e crons; as tabelas `loops` e `pending_containers` ficam como histórico) e Postar virou fila automática sem fim, com métrica obrigatória de views e entrada automática de contas novas da pasta. Regras em `docs/fila-automatica.md`; exige `supabase/fila_automatica.sql` antes do deploy.
 - **2026-12-19:** aba Produção (única de automação) removida do SaaS: página, `/api/producao`, `/api/vps`, `/api/emulador`, `lib/producao`, `lib/vps`, `lib/emulador` e testes. Ficaram `agente-vps/`, o serviço na VPS (sem a API, só tenta reconectar) e as tabelas `emulator_*`, `vps_devices`, `prod_*`. Para voltar: `git revert` do commit da remoção.
