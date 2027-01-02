@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { loadStill, readyStill } from "@/lib/video-still";
 import { VideoThumb } from "@/components/ui/video-thumb";
 
 /**
@@ -22,14 +23,10 @@ function useNearViewport<T extends HTMLElement>(rootMargin = "200px 0px") {
       setNear(true);
       return;
     }
-    // Chegou perto uma vez, fica montado — rolar de volta não baixa o vídeo de novo.
     const obs = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry.isIntersecting) return;
-        setNear(true);
-        obs.disconnect();
-      },
-      { root, rootMargin, threshold: 0 }
+      (entries) => setNear(entries[entries.length - 1].isIntersecting),
+      // Fora do Raio-X quem rola é o <main> do dashboard.
+      { root: root ?? el.closest("main"), rootMargin, threshold: 0 }
     );
     obs.observe(el);
     return () => obs.disconnect();
@@ -38,13 +35,34 @@ function useNearViewport<T extends HTMLElement>(rootMargin = "200px 0px") {
   return { ref, near };
 }
 
-/** Miniatura 9:16. Só monta o <video> perto da área visível; sem URL ou com erro, mostra o ícone. */
-export function LazyThumb({ src, label, className }: { src: string | null; label: string; className?: string }) {
+/**
+ * Miniatura 9:16: um quadro do vídeo como imagem, gerado perto da área visível
+ * (lib/video-still). Se o navegador não gerar a imagem, usa o <video>, montado
+ * só enquanto está perto. Sem URL ou com erro, mostra o ícone.
+ */
+export function LazyThumb(props: { src: string | null; label: string; className?: string }) {
+  // Vídeo trocado: recomeça do zero.
+  return <Thumb key={props.src} {...props} />;
+}
+
+function Thumb({ src, label, className }: { src: string | null; label: string; className?: string }) {
   const { ref, near } = useNearViewport<HTMLDivElement>();
+  const [still, setStill] = React.useState(() => readyStill(src));
+  const [useVideo, setUseVideo] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
 
-  React.useEffect(() => setFailed(false), [src]);
+  React.useEffect(() => {
+    if (!near || !src || still || useVideo) return;
+    const abort = new AbortController();
+    void loadStill(src, abort.signal).then((url) => {
+      if (abort.signal.aborted) return;
+      if (url) setStill(url);
+      else setUseVideo(true);
+    });
+    return () => abort.abort();
+  }, [near, src, still, useVideo]);
 
+  const fill = "absolute inset-0 h-full w-full object-cover";
   return (
     <div
       ref={ref}
@@ -52,8 +70,11 @@ export function LazyThumb({ src, label, className }: { src: string | null; label
       aria-label={label}
       className={cn("relative aspect-[9/16] w-full overflow-hidden rounded-lg bg-surface-hover", className)}
     >
-      {near && src && !failed ? (
-        <VideoThumb src={src} className="absolute inset-0 h-full w-full object-cover" onError={() => setFailed(true)} />
+      {still ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={still} alt="" decoding="async" className={fill} />
+      ) : useVideo && near && src && !failed ? (
+        <VideoThumb src={src} className={fill} onError={() => setFailed(true)} />
       ) : (
         <div className="absolute inset-0 flex items-center justify-center text-ink-3">
           <Film size={18} strokeWidth={1.5} aria-hidden="true" />

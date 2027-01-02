@@ -7,6 +7,7 @@ import { Banner, Button, Dialog, EmptyState, PageHeader, Select, Skeleton } from
 import { fmtInt } from "@/components/dashboard/queue-insights/format";
 import { AutoQueueView } from "@/components/dashboard/fila/AutoQueueView";
 import { FilaVideoRow, captionLine } from "@/components/dashboard/fila/FilaVideoRow";
+import { PagedList } from "@/components/dashboard/fila/PagedList";
 import { sortFilaVideos } from "@/lib/fila/stats";
 import type { FilaFolderResponse, FilaListResponse, FilaVideo } from "@/lib/fila/types";
 
@@ -228,8 +229,8 @@ export default function FilaPage() {
                   {toggleError}
                 </Banner>
               )}
-              <ul className="flex flex-col gap-2">
-                {videos.map((v) => (
+              <PagedList key={folderId} items={videos}>
+                {(v) => (
                   <FilaVideoRow
                     key={v.id}
                     video={v}
@@ -238,8 +239,8 @@ export default function FilaPage() {
                     onToggle={toggle}
                     onPreview={setPreview}
                   />
-                ))}
-              </ul>
+                )}
+              </PagedList>
             </div>
           )}
         </>

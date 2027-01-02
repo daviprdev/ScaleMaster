@@ -12,6 +12,7 @@ Código: `lib/fila` (dados e pausa), `app/api/fila` (rotas), `app/dashboard/fila
 
 - Só pastas com fila rodando: campanha ativa do Postar ou Loop ativo — o mesmo seletor do Raio-X (`loadQueueList`), agrupado pela pasta de vídeos da fila.
 - Abre na pasta da fila com mais posts nas últimas 24h; a tela lembra a última pasta escolhida.
+- Lista em páginas de 25 (`PagedList`), nas duas telas da aba. A capa é uma imagem gerada no navegador e guardada no aparelho (`lib/video-still.ts`), nunca um `<video>` por linha: com centenas de players abertos a aba travava.
 
 ## Números de cada vídeo
 

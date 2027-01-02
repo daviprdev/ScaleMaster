@@ -6,6 +6,7 @@ import { ListVideo, VideoOff } from "lucide-react";
 import { fmtInt } from "@/components/dashboard/queue-insights/format";
 import type { AutoQueueResponse, AutoVideo, FilaVideo } from "@/lib/fila/types";
 import { FilaVideoRow } from "./FilaVideoRow";
+import { PagedList } from "./PagedList";
 
 const REFRESH_MS = 60_000;
 
@@ -184,8 +185,8 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
           />
         )
       ) : (
-        <ul className="flex flex-col gap-2">
-          {shown.map((v) => (
+        <PagedList key={tab} items={shown}>
+          {(v) => (
             <FilaVideoRow
               key={v.id}
               video={toRow(v)}
@@ -196,8 +197,8 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
               onToggle={() => void toggle(v)}
               onPreview={onPreview}
             />
-          ))}
-        </ul>
+          )}
+        </PagedList>
       )}
     </div>
   );
