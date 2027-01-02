@@ -22,7 +22,7 @@ Código: `lib/fila` (dados e pausa), `app/api/fila` (rotas), `app/dashboard/fila
 | Views | soma da leitura mais recente de cada post (post sem leitura conta 0) |
 | Média/post | views ÷ posts — conta simples, como no print de referência |
 
-Ordem: menos views primeiro (como no print). Vídeo sem post fica no fim. A rota também devolve o resumo da fila (`summary`: posts, views e média views ÷ posts de todas as filas da pasta), que a tela não mostra.
+Ordem: "Ordenar por" (`orderFila`) — média/post, views ou posts, do maior ou do menor. Abre em menos views (como no print). Vídeo sem post fica no fim, menos em "Menos posts", onde vem primeiro. A rota também devolve o resumo da fila (`summary`: posts, views e média views ÷ posts de todas as filas da pasta), que a tela não mostra.
 
 ## Pausar
 

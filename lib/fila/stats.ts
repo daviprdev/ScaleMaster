@@ -88,6 +88,26 @@ export function sortFilaVideos(videos: FilaVideo[]): FilaVideo[] {
   });
 }
 
+/** Ordens que o dono escolhe na aba: média por post, views ou posts, da maior ou da menor. */
+export type FilaOrder = "avg-asc" | "avg-desc" | "views-asc" | "views-desc" | "posts-asc" | "posts-desc";
+
+/**
+ * Lista na ordem escolhida. Vídeo sem média (ou sem post, nas views) não tem
+ * número para comparar e fica no fim dos dois jeitos; em "menos posts", o que
+ * ainda não postou vem primeiro. Empate mantém a ordem recebida.
+ */
+export function orderFila<T extends Pick<FilaVideo, "posts" | "views" | "avgViews">>(videos: T[], order: FilaOrder): T[] {
+  const [field, way] = order.split("-") as ["avg" | "views" | "posts", "asc" | "desc"];
+  const value = (v: T): number | null =>
+    field === "avg" ? v.avgViews : field === "posts" ? v.posts : v.posts > 0 ? v.views : null;
+  return videos.slice().sort((a, b) => {
+    const x = value(a);
+    const y = value(b);
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    return way === "asc" ? x - y : y - x;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Post vencido de vídeo pausado → troca de vídeo (publish-scheduled)
 // ---------------------------------------------------------------------------

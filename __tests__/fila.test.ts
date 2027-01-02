@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { aggregateFila, pickSwapTarget, sortFilaVideos, type FilaVideoInput } from "../lib/fila/stats";
+import { aggregateFila, orderFila, pickSwapTarget, sortFilaVideos, type FilaVideoInput } from "../lib/fila/stats";
 import type { FilaVideo } from "../lib/fila/types";
 
 function input(id: string, extra: Partial<FilaVideoInput> = {}): FilaVideoInput {
@@ -88,6 +88,40 @@ describe("sortFilaVideos", () => {
   it("não mexe na lista original", () => {
     const copy = list.slice();
     sortFilaVideos(list);
+    expect(list).toEqual(copy);
+  });
+});
+
+describe("orderFila", () => {
+  const list = [
+    video("semPost", 0, 0),
+    video("recente", 1, 50, { avgViews: null }),
+    video("muitos", 20, 2000),
+    video("poucos", 2, 1000),
+    video("fraco", 13, 130),
+  ];
+  const ids = (order: Parameters<typeof orderFila>[1]) => orderFila(list, order).map((v) => v.id);
+
+  it("média: vídeo sem média fica no fim dos dois jeitos", () => {
+    expect(ids("avg-desc")).toEqual(["poucos", "muitos", "fraco", "semPost", "recente"]);
+    expect(ids("avg-asc")).toEqual(["fraco", "muitos", "poucos", "semPost", "recente"]);
+  });
+
+  it("views: vídeo sem post fica no fim dos dois jeitos", () => {
+    expect(ids("views-desc")).toEqual(["muitos", "poucos", "fraco", "recente", "semPost"]);
+    expect(ids("views-asc")).toEqual(["recente", "fraco", "poucos", "muitos", "semPost"]);
+  });
+
+  it("posts: em menos posts, o que ainda não postou vem primeiro", () => {
+    expect(ids("posts-desc")).toEqual(["muitos", "fraco", "poucos", "recente", "semPost"]);
+    expect(ids("posts-asc")).toEqual(["semPost", "recente", "poucos", "fraco", "muitos"]);
+  });
+
+  it("empate mantém a ordem recebida e a lista original não muda", () => {
+    const tied = [video("b", 13, 100), video("a", 13, 100)];
+    expect(orderFila(tied, "posts-desc").map((v) => v.id)).toEqual(["b", "a"]);
+    const copy = list.slice();
+    orderFila(list, "views-asc");
     expect(list).toEqual(copy);
   });
 });

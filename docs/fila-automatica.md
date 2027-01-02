@@ -14,7 +14,8 @@ Código: `lib/fila/auto.ts` (regras puras), `lib/fila/auto-run.ts` (motor), `app
 
 ## Aba Fila
 
-- Ativos: da menor média para a maior. Desligar (`paused_at`) tira o vídeo só desta fila: o post já agendado dele é trocado na hora. Religar em Desativados devolve.
+- "Ordenar por" vale nas duas listas: média/post, views ou posts, do maior ou do menor. Ativos abre na menor média; Desativados, na maior. Sem média fica no fim.
+- Desligar (`paused_at`) tira o vídeo só desta fila: o post já agendado dele é trocado na hora. Religar em Desativados devolve.
 - Média = views ÷ postagens, contando as que têm leitura feita 6 h ou mais depois de publicadas (`MATURE_HOURS`; com 6 h o post já tem 83% das views). É só informação: nada sai da fila por ela.
 - **Métrica obrigatória:** existiu de 25 a 28/12/2026 (vídeo com média abaixo de `min_views` saía sozinho depois de 20 postagens) e foi removida a pedido do dono. Os que ela tirou têm `cut_at` e ficam em Desativados até serem religados. `min_views` preenchida continua sendo o que marca a campanha como fila automática (`AUTO_QUEUE_MARK`); o valor não é usado. No banco, `count_from`, `cut_avg`, `cut_posts` e as colunas `test_*` de `fila_auto_videos` ficaram sem uso.
 

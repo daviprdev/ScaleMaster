@@ -5,7 +5,9 @@ import { Banner, Button, EmptyState, Skeleton, Tabs } from "@/components/ui";
 import { ListVideo, VideoOff } from "lucide-react";
 import { fmtInt } from "@/components/dashboard/queue-insights/format";
 import type { AutoQueueResponse, AutoVideo, FilaVideo } from "@/lib/fila/types";
+import { orderFila, type FilaOrder } from "@/lib/fila/stats";
 import { FilaVideoRow } from "./FilaVideoRow";
+import { OrderSelect } from "./OrderSelect";
 import { PagedList } from "./PagedList";
 
 const REFRESH_MS = 60_000;
@@ -17,12 +19,6 @@ async function readQueue(res: Response, fallback: string): Promise<AutoQueueResp
 }
 
 const inQueue = (v: AutoVideo) => v.state === "active";
-
-/** Menor média primeiro (o candidato a sair); vídeo ainda sem média no fim. */
-function byAvg(a: AutoVideo, b: AutoVideo): number {
-  if (a.avgViews === null || b.avgViews === null) return Number(a.avgViews === null) - Number(b.avgViews === null);
-  return a.avgViews - b.avgViews;
-}
 
 function when(iso: string): string {
   return new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -70,6 +66,8 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
   const [error, setError] = React.useState<string | null>(null);
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<"active" | "off">("active");
+  // Abre no candidato a sair (ativos) e no candidato a voltar (desativados).
+  const [orders, setOrders] = React.useState<Record<"active" | "off", FilaOrder>>({ active: "avg-asc", off: "avg-desc" });
   /** Id do vídeo sendo salvo. */
   const [saving, setSaving] = React.useState<string | null>(null);
   // Resposta de leitura pedida antes de uma gravação não volta a tela no tempo.
@@ -128,10 +126,10 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
     );
   }
 
-  const active = queue.videos.filter(inQueue).sort(byAvg);
-  // Desativados: maior média primeiro, o candidato a voltar.
-  const off = queue.videos.filter((v) => !inQueue(v)).sort((a, b) => (b.avgViews ?? -1) - (a.avgViews ?? -1));
-  const shown = tab === "active" ? active : off;
+  const active = queue.videos.filter(inQueue);
+  const off = queue.videos.filter((v) => !inQueue(v));
+  const order = orders[tab];
+  const shown = orderFila(tab === "active" ? active : off, order);
 
   return (
     <div className="flex flex-col gap-5">
@@ -166,9 +164,11 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
 
       {tab === "active" && active.length > 0 && (
         <p className="text-sm text-ink-2">
-          Da menor média para a maior. Para tirar um vídeo da fila, desligue ele aqui.
+          Para tirar um vídeo da fila, desligue ele aqui.
         </p>
       )}
+
+      {shown.length > 1 && <OrderSelect value={order} onChange={(o) => setOrders((all) => ({ ...all, [tab]: o }))} />}
 
       {shown.length === 0 ? (
         tab === "active" ? (
@@ -185,7 +185,7 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
           />
         )
       ) : (
-        <PagedList key={tab} items={shown}>
+        <PagedList key={`${tab}:${order}`} items={shown}>
           {(v) => (
             <FilaVideoRow
               key={v.id}
