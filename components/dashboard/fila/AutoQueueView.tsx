@@ -6,6 +6,7 @@ import { ListVideo, VideoOff } from "lucide-react";
 import { fmtInt } from "@/components/dashboard/queue-insights/format";
 import type { AutoQueueResponse, AutoVideo, FilaVideo } from "@/lib/fila/types";
 import { orderFila, type FilaOrder } from "@/lib/fila/stats";
+import { DeleteVideoDialog } from "./DeleteVideoDialog";
 import { FilaVideoRow } from "./FilaVideoRow";
 import { OrderSelect } from "./OrderSelect";
 import { PagedList } from "./PagedList";
@@ -70,6 +71,7 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
   const [orders, setOrders] = React.useState<Record<"active" | "off", FilaOrder>>({ active: "avg-asc", off: "avg-desc" });
   /** Id do vídeo sendo salvo. */
   const [saving, setSaving] = React.useState<string | null>(null);
+  const [deleting, setDeleting] = React.useState<FilaVideo | null>(null);
   // Resposta de leitura pedida antes de uma gravação não volta a tela no tempo.
   const versionRef = React.useRef(0);
 
@@ -91,6 +93,12 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
     const t = setInterval(() => void load(true), REFRESH_MS);
     return () => clearInterval(t);
   }, [load]);
+
+  const removed = (id: string) => {
+    versionRef.current++;
+    setQueue((q) => (q ? { ...q, videos: q.videos.filter((v) => v.id !== id) } : q));
+    void load(true);
+  };
 
   const toggle = async (v: AutoVideo) => {
     if (saving) return;
@@ -196,10 +204,13 @@ export function AutoQueueView({ queueId, onPreview }: { queueId: string; onPrevi
               disabled={!!saving || v.state === "blocked"}
               onToggle={() => void toggle(v)}
               onPreview={onPreview}
+              onDelete={setDeleting}
             />
           )}
         </PagedList>
       )}
+
+      <DeleteVideoDialog video={deleting} onClose={() => setDeleting(null)} onDeleted={removed} />
     </div>
   );
 }

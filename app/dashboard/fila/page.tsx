@@ -6,6 +6,7 @@ import { ListX, VideoOff } from "lucide-react";
 import { Banner, Button, Dialog, EmptyState, PageHeader, Select, Skeleton } from "@/components/ui";
 import { fmtInt } from "@/components/dashboard/queue-insights/format";
 import { AutoQueueView } from "@/components/dashboard/fila/AutoQueueView";
+import { DeleteVideoDialog } from "@/components/dashboard/fila/DeleteVideoDialog";
 import { FilaVideoRow, captionLine } from "@/components/dashboard/fila/FilaVideoRow";
 import { OrderSelect } from "@/components/dashboard/fila/OrderSelect";
 import { PagedList } from "@/components/dashboard/fila/PagedList";
@@ -65,6 +66,7 @@ export default function FilaPage() {
   const [saving, setSaving] = React.useState<ReadonlySet<string>>(new Set());
   const [toggleError, setToggleError] = React.useState<string | null>(null);
   const [preview, setPreview] = React.useState<Pick<FilaVideo, "id" | "publicUrl" | "caption"> | null>(null);
+  const [deleting, setDeleting] = React.useState<FilaVideo | null>(null);
   const [order, setOrder] = React.useState<FilaOrder>("views-asc");
   // Só a resposta do último pedido entra na tela (troca rápida de pasta).
   const requestRef = React.useRef(0);
@@ -241,6 +243,7 @@ export default function FilaPage() {
                     disabled={!data.pauseAvailable}
                     onToggle={toggle}
                     onPreview={setPreview}
+                    onDelete={setDeleting}
                   />
                 )}
               </PagedList>
@@ -248,6 +251,15 @@ export default function FilaPage() {
           )}
         </>
       )}
+
+      <DeleteVideoDialog
+        video={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={(id) => {
+          setData((d) => (d ? { ...d, videos: d.videos.filter((v) => v.id !== id) } : d));
+          if (folderId) void loadFolder(folderId);
+        }}
+      />
 
       <Dialog
         open={!!preview}

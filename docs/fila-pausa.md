@@ -24,6 +24,10 @@ Código: `lib/fila` (dados e pausa), `app/api/fila` (rotas), `app/dashboard/fila
 
 Ordem: "Ordenar por" (`orderFila`) — média/post, views ou posts, do maior ou do menor. Abre em menos views (como no print). Vídeo sem post fica no fim, menos em "Menos posts", onde vem primeiro. A rota também devolve o resumo da fila (`summary`: posts, views e média views ÷ posts de todas as filas da pasta), que a tela não mostra.
 
+## Excluir
+
+Lixeira em cada linha, com confirmação: `DELETE /api/fila/videos` (`lib/fila/delete-video`). O vídeo sai da Biblioteca, do Storage e de todas as filas, e os posts agendados com ele são apagados (a fila automática agenda outro na hora). Os publicados ficam no histórico. Com post do vídeo sendo publicado naquele momento (container já criado), responde 409 e nada é apagado.
+
 ## Pausar
 
 `videos_library.queue_paused_at` (nulo = ativo), gravado por `PATCH /api/fila/videos`. SQL manual: `supabase/fila_pausa_videos.sql`.

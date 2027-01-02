@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Eye, Play, Repeat2, TrendingUp } from "lucide-react";
+import { Eye, Play, Repeat2, Trash2, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { IconButton, Switch } from "@/components/ui";
 import { LazyThumb } from "@/components/dashboard/queue-insights/LazyThumb";
@@ -17,7 +17,7 @@ export function captionLine(caption: string | null): string | null {
 /**
  * Um vídeo da fila numa linha, no desenho do print de referência: capa,
  * posts, média por post e views nas filas da pasta (valor com ícone em cima,
- * rótulo em caixa alta embaixo), o liga/desliga da fila e o play.
+ * rótulo em caixa alta embaixo), o liga/desliga da fila, o play e a lixeira.
  */
 export function FilaVideoRow({
   video,
@@ -25,6 +25,7 @@ export function FilaVideoRow({
   disabled,
   onToggle,
   onPreview,
+  onDelete,
   note,
   offLabel = "Pausado",
 }: {
@@ -35,6 +36,8 @@ export function FilaVideoRow({
   disabled: boolean;
   onToggle: (video: FilaVideo) => void;
   onPreview: (video: FilaVideo) => void;
+  /** Pede para excluir o vídeo da fila e da Biblioteca. */
+  onDelete: (video: FilaVideo) => void;
   /** Linha embaixo da legenda: por que o vídeo está ou não na fila. */
   note?: React.ReactNode;
   offLabel?: string;
@@ -80,7 +83,8 @@ export function FilaVideoRow({
         <Stat icon={<Eye size={14} strokeWidth={2} />} label="Views" value={fmtInt(video.views)} />
       </dl>
 
-      <div className="col-start-3 row-start-1 flex items-center justify-end gap-2 md:col-start-4">
+      {/* No celular os botões ficam embaixo do liga/desliga, para o nome caber. */}
+      <div className="col-start-3 row-start-1 flex flex-col items-end justify-center gap-2 md:col-start-4 md:flex-row md:items-center md:justify-end">
         <div className="min-w-[96px]">
           <Switch
             checked={!paused}
@@ -90,12 +94,22 @@ export function FilaVideoRow({
             aria-label={`Na fila: ${name}`}
           />
         </div>
-        <IconButton
-          icon={<Play size={16} strokeWidth={2} />}
-          aria-label={`Ver o vídeo: ${name}`}
-          onClick={() => onPreview(video)}
-          className="border-line"
-        />
+        <div className="flex gap-2">
+          <IconButton
+            icon={<Play size={16} strokeWidth={2} />}
+            aria-label={`Ver o vídeo: ${name}`}
+            onClick={() => onPreview(video)}
+            className="border-line"
+          />
+          <IconButton
+            icon={<Trash2 size={16} strokeWidth={2} />}
+            aria-label={`Excluir o vídeo: ${name}`}
+            title="Excluir da fila e da Biblioteca"
+            disabled={busy}
+            onClick={() => onDelete(video)}
+            className="border-line hover:text-danger"
+          />
+        </div>
       </div>
     </li>
   );
